@@ -2,7 +2,7 @@
 
 Run and debug tests on [TestingBot](https://testingbot.com)'s cloud of real browsers and real iOS/Android devices without leaving your coding agent.
 
-The same folder is a Claude Code plugin, a Cursor plugin and an [Agent Plugins](https://agent-plugins.org) package (Kiro powers), so every agent gets the same server and skills.
+The same folder is a Claude Code plugin, a Cursor plugin, an [Agent Plugins](https://agent-plugins.org) package (Kiro powers, Hermes Agent) and an Antigravity plugin, so every agent gets the same server and skills.
 
 ## Install
 
@@ -13,9 +13,11 @@ The same folder is a Claude Code plugin, a Cursor plugin and an [Agent Plugins](
 /plugin install testingbot@testingbot
 ```
 
-**Cursor:** install **TestingBot** from the Cursor Marketplace, or add this repository as a team marketplace.
+**Cursor:** add this repository as a team marketplace.
 
 **Kiro:** Powers → Add Custom Power → Import power from GitHub → `https://github.com/testingbot/mcp-server/tree/main/plugins/testingbot`.
+
+**Antigravity:** set your API key and secret when you enable the plugin, or leave them empty and sign in with `tb_login`.
 
 Then sign in. The first time you use it, the agent runs `tb_login` for you (or ask it to "sign in to TestingBot"). It opens a browser sign-in and stores the credentials in `~/.testingbot/credentials`. If `TESTINGBOT_KEY` and `TESTINGBOT_SECRET` are already set in your environment (keys from [account settings](https://testingbot.com/members/user/security)), or you have signed in before, the server uses those and there is nothing to do.
 

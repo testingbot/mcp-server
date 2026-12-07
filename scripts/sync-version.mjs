@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mirrors package.json#version into manifest.json, server.json, the plugin
-// manifests (Claude Code, Cursor, Agent Plugins/Kiro) and the Gemini CLI
+// manifests (Claude Code, Cursor, Agent Plugins/Kiro/Hermes, Antigravity) and the Gemini CLI
 // extension (their version and the npx package they pin) so MCPB bundles, the
 // MCP registry entry and the plugin never drift from the npm release.
 // Run modes:
@@ -69,6 +69,23 @@ const targets = [
     path: resolve(repoRoot, "plugins/testingbot/plugin.json"),
     apply: (data) => {
       data.version = version;
+      return data;
+    },
+  },
+  {
+    path: resolve(repoRoot, "plugins/testingbot/.antigravity-plugin/plugin.json"),
+    apply: (data) => {
+      data.version = version;
+      return data;
+    },
+  },
+  {
+    path: resolve(repoRoot, "plugins/testingbot/mcp_config.json"),
+    apply: (data) => {
+      const server = data.mcpServers.testingbot;
+      server.args = server.args.map((a) =>
+        a.startsWith("@testingbot/mcp-server@") ? `@testingbot/mcp-server@${version}` : a
+      );
       return data;
     },
   },

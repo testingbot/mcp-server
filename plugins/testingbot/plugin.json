@@ -22,5 +22,14 @@
     "real-devices",
     "qa",
     "mcp"
-  ]
+  ],
+  "extensions": {
+    "com.nousresearch.hermes": {
+      "servers": {
+        "testingbot": {
+          "trust": "untrusted"
+        }
+      }
+    }
+  }
 }
