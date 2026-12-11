@@ -114,8 +114,11 @@ export class HubClient {
   }
 }
 
-// W3C element reference key, plus the legacy JSONWP one some drivers return.
-const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecc";
+// W3C web element identifier (WebDriver spec §12.1), plus the legacy JSONWP
+// "ELEMENT" key that Appium also returns. A wrong constant here still "works"
+// on Appium through the legacy key and breaks every element on plain W3C
+// drivers (desktop browsers), so tests/e2e checks it against real chromedriver.
+const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
 export function elementId(found: any): string | null {
   if (!found || typeof found !== "object") return null;
   return found[ELEMENT_KEY] ?? found.ELEMENT ?? null;

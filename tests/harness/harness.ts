@@ -1,0 +1,158 @@
+// Boots the real hosted server (Express app, real Introspector, real
+// SessionRegistry + HubClient over HTTP) against the fakes, on ephemeral
+// ports, and connects real MCP SDK clients to it over Streamable HTTP.
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createHostedApp } from "../../src/hosted/http-app.js";
+import { Introspector } from "../../src/hosted/introspection.js";
+import { RateLimiter } from "../../src/hosted/rate-limit.js";
+import { SessionRegistry, type SessionToolsOptions } from "../../src/hosted/session-tools.js";
+import { startFakeApi, startFakeAuthz, type FakeToken } from "./fake-backends.js";
+import { startChromedriver, startHub } from "./hub.js";
+import { startFixtureSite } from "./fixture-site.js";
+
+export const INTROSPECT_SECRET = "harness-introspect-secret";
+const AUTHZ_HOST = "testingbot.test";
+
+// CHROMEDRIVER (path) wins; else chromedriver on PATH (GitHub's ubuntu runners
+// have one matching their Chrome). Without it the browser suites skip.
+export function findChromedriver(): string | null {
+  if (process.env.CHROMEDRIVER && existsSync(process.env.CHROMEDRIVER))
+    return process.env.CHROMEDRIVER;
+  if (process.env.CHROMEWEBDRIVER && existsSync(`${process.env.CHROMEWEBDRIVER}/chromedriver`))
+    return `${process.env.CHROMEWEBDRIVER}/chromedriver`;
+  try {
+    return execFileSync("which", ["chromedriver"], { encoding: "utf8" }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export interface HarnessOptions {
+  browsers?: boolean;
+  registry?: Partial<SessionToolsOptions>;
+  rateLimit?: { capacity: number; perMs: number };
+  introspectTtlMs?: number;
+}
+
+export async function startHarness(opts: HarnessOptions = {}) {
+  const site = await startFixtureSite();
+  const authz = await startFakeAuthz(INTROSPECT_SECRET, AUTHZ_HOST);
+  const api = await startFakeApi();
+  let chromedriver: Awaited<ReturnType<typeof startChromedriver>> | null = null;
+  if (opts.browsers) {
+    const bin = findChromedriver();
+    if (!bin) throw new Error("No chromedriver: set CHROMEDRIVER");
+    chromedriver = await startChromedriver(bin);
+  }
+  const hub = await startHub({ chromedriverUrl: chromedriver?.url });
+
+  const server = http.createServer();
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as AddressInfo).port;
+  const resourceUrl = `http://localhost:${port}/mcp`;
+
+  const registry = new SessionRegistry({ hubUrl: hub.url, ...opts.registry });
+  const introspector = new Introspector({
+    url: authz.url,
+    secret: INTROSPECT_SECRET,
+    hostHeader: AUTHZ_HOST,
+    ttlMs: opts.introspectTtlMs ?? 60_000,
+  });
+  const app = createHostedApp({
+    resourceUrl,
+    issuer: "http://testingbot.test",
+    apiBase: api.url,
+    introspector,
+    allowedHosts: ["localhost", "127.0.0.1"],
+    sessionRegistry: registry,
+    rateLimiter: opts.rateLimit
+      ? new RateLimiter(opts.rateLimit.capacity, opts.rateLimit.perMs)
+      : undefined,
+  });
+  server.on("request", app);
+
+  let n = 0;
+  // A fresh token for a user, registered with the fake authorization server.
+  function token(sub: string, extra: Partial<FakeToken> = {}) {
+    const t = `tbo_at_harness_${sub}_${++n}_${Math.random().toString(36).slice(2)}`;
+    authz.tokens.set(t, { sub, aud: resourceUrl, ...extra });
+    return t;
+  }
+
+  const clients: Client[] = [];
+  async function connect(tok: string | null) {
+    const transport = new StreamableHTTPClientTransport(new URL(resourceUrl), {
+      requestInit: tok ? { headers: { Authorization: `Bearer ${tok}` } } : {},
+    });
+    const client = new Client({ name: "harness", version: "1.0.0" });
+    await client.connect(transport);
+    clients.push(client);
+    const call = (name: string, args: Record<string, unknown> = {}) =>
+      client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }) as Promise<any>;
+    return { client, call };
+  }
+
+  // Raw JSON-RPC over HTTP, for the protocol and auth edges the SDK hides.
+  async function raw(body: unknown, headers: Record<string, string> = {}, init: RequestInit = {}) {
+    const res = await fetch(resourceUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      ...init,
+    });
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    return { status: res.status, headers: res.headers, json, text };
+  }
+
+  return {
+    resourceUrl,
+    baseUrl: `http://localhost:${port}`,
+    site,
+    authz,
+    api,
+    hub,
+    registry,
+    token,
+    connect,
+    raw,
+    async close() {
+      for (const c of clients) await c.close().catch(() => null);
+      await hub.close();
+      chromedriver?.proc.kill();
+      await site.close();
+      await authz.close();
+      await api.close();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
+
+export type Harness = Awaited<ReturnType<typeof startHarness>>;
+
+export const textOf = (r: any): string =>
+  (r?.content ?? [])
+    .filter((c: any) => c.type === "text")
+    .map((c: any) => c.text)
+    .join("\n");
+export const imageOf = (r: any) => (r?.content ?? []).find((c: any) => c.type === "image");
+export function handleOf(r: any): string {
+  const m = /"sessionId":"([^"]+)"/.exec(textOf(r));
+  if (!m) throw new Error(`no sessionId in: ${textOf(r).slice(0, 200)}`);
+  return m[1];
+}

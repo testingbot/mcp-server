@@ -59,11 +59,11 @@ function fakeHub(
       });
     }
     if (path.endsWith("/source")) return ok(opts.source ?? "<hierarchy/>");
-    if (path.endsWith("/element")) return ok({ "element-6066-11e4-a52e-4f735466cecc": "el-1" });
+    if (path.endsWith("/element")) return ok({ "element-6066-11e4-a52e-4f735466cecf": "el-1" });
     if (path.endsWith("/elements"))
       return ok([
-        { "element-6066-11e4-a52e-4f735466cecc": "hidden-1" },
-        { "element-6066-11e4-a52e-4f735466cecc": "shown-2" },
+        { "element-6066-11e4-a52e-4f735466cecf": "hidden-1" },
+        { "element-6066-11e4-a52e-4f735466cecf": "shown-2" },
       ]);
     if (path.endsWith("/displayed")) return ok(path.includes("shown-2"));
     return ok(null);
@@ -359,8 +359,8 @@ describe("clearing a field", () => {
       if (path.endsWith("/screenshot")) return ok(shot);
       if (path.endsWith("/elements"))
         return ok([
-          { "element-6066-11e4-a52e-4f735466cecc": "label-1" },
-          { "element-6066-11e4-a52e-4f735466cecc": "field-2" },
+          { "element-6066-11e4-a52e-4f735466cecf": "label-1" },
+          { "element-6066-11e4-a52e-4f735466cecf": "field-2" },
         ]);
       if (path.endsWith("/displayed")) return ok(true);
       if (path.endsWith("/clear")) return ok(null); // XCUITest: no effect

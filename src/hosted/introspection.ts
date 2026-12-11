@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { request } from "undici";
 
 // Validates OAuth access tokens with the authorization server's RFC 7662
 // introspection endpoint (testingbot.com/oauth/introspect, LAN only, shared
@@ -28,6 +29,23 @@ export interface IntrospectorOptions {
   now?: () => number;
 }
 
+// fetch() treats Host as a forbidden header and silently sends the URL's own
+// host instead, so Rails would not route the request. undici.request keeps it.
+const introspectFetch = (async (url: string, init: any) => {
+  const res = await request(url, {
+    method: init.method,
+    headers: init.headers,
+    body: init.body,
+    signal: init.signal,
+  });
+  const text = await res.body.text();
+  return {
+    ok: res.statusCode >= 200 && res.statusCode < 300,
+    status: res.statusCode,
+    json: async () => JSON.parse(text),
+  };
+}) as unknown as typeof fetch;
+
 export function tokenDigest(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
@@ -40,7 +58,7 @@ export class Introspector {
     this.opts = {
       ttlMs: 60_000,
       timeoutMs: 5_000,
-      fetchImpl: fetch,
+      fetchImpl: introspectFetch,
       now: Date.now,
       ...opts,
     };
