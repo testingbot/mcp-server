@@ -414,3 +414,22 @@ describe("nativeElements", () => {
     expect(els[0]).toMatchObject({ cls: "Button", tappable: true });
   });
 });
+
+describe("dev-only hub credentials", () => {
+  it("are refused unless the resource URL is on localhost", async () => {
+    const { createHostedApp } = await import("../../src/hosted/http-app.js");
+    const base = {
+      issuer: "https://testingbot.com",
+      apiBase: "https://api.testingbot.com",
+      introspector: { introspect: async () => ({ active: false }) },
+      allowedHosts: ["mcp.testingbot.com", "localhost"],
+      devHubBasicAuth: "key:secret",
+    };
+    expect(() =>
+      createHostedApp({ ...base, resourceUrl: "https://mcp.testingbot.com/mcp" })
+    ).toThrow(/local development only/);
+    expect(() =>
+      createHostedApp({ ...base, resourceUrl: "http://localhost:3100/mcp" })
+    ).not.toThrow();
+  });
+});

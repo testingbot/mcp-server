@@ -9,7 +9,10 @@ const __dirname = path.dirname(__filename);
 // Check if debug logging is enabled via environment variable
 const debugToFile = process.env.TESTINGBOT_DEBUG === "true";
 const isDevMode = process.env.NODE_ENV === "development" || process.argv.includes("--dev");
-const logLevel = process.env.LOG_LEVEL || (isDevMode || debugToFile ? "info" : "error");
+// The hosted (--http) server logs one info line per tool call (tool, user,
+// time; never arguments) to journald; the stdio server stays quiet.
+const isHosted = process.argv.includes("--http");
+const logLevel = process.env.LOG_LEVEL || (isDevMode || debugToFile || isHosted ? "info" : "error");
 
 // Create logs directory if it doesn't exist and debug is enabled
 let logFilePath: string | undefined;
