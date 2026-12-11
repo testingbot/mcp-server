@@ -91,8 +91,8 @@ describe("Android native app", () => {
         value: "//android.widget.EditText",
       })
     );
-    // The two number fields and the PIN field (whose value never shows).
-    expect(found).toMatch(/3 found/);
+    // The two number fields, the PIN field (whose value never shows) and a note.
+    expect(found).toMatch(/4 found/);
 
     await call("pressButton", { sessionId: sid, button: "home" });
     await call("pressButton", { sessionId: sid, button: "back" });
@@ -170,7 +170,7 @@ describe("iOS native app (XCUITest quirks)", () => {
         value: "**/XCUIElementTypeTextField",
       })
     );
-    expect(chain).toMatch(/2 found/);
+    expect(chain).toMatch(/3 found/); // A, B and the note (not the secure PIN field)
     expect(chain).toMatch(/20/);
 
     // Element list skips the container that repeats the field.

@@ -8,7 +8,7 @@
 // be overridden: TB_LIVE_ANDROID, TB_LIVE_ANDROID_APP_DEVICE, TB_LIVE_IOS,
 // TB_LIVE_IOS_APP_DEVICE, TB_LIVE_IOS_VERSION. Most real iPhone models are a
 // single phone that needs ~10 minutes of cleanup after a session (TB-1479),
-// so the Safari and app cases use different models by default. Only cases named in TB_LIVE_ONLY run when it is set
+// so the app case picks a currently free iPhone other than Safari's model. Only cases named in TB_LIVE_ONLY run when it is set
 // (comma list of: desktop, android-browser, android-app, ios-browser, ios-app).
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -66,6 +66,25 @@ afterAll(async () => {
 });
 
 // Start, then poll until ready (real devices can take minutes).
+// A real iPhone that is free right now (not `avoid`), newest first. Most
+// models are one phone, so a fixed model is often busy or resetting (TB-1479).
+async function freeIphone(avoid?: string): Promise<string> {
+  const auth = Buffer.from(`${process.env.TB_KEY}:${process.env.TB_SECRET}`).toString("base64");
+  const res = await fetch("https://api.testingbot.com/v1/devices/available", {
+    headers: { Authorization: `Basic ${auth}` },
+  });
+  const list = ((await res.json()) as any[]).filter(
+    (d) =>
+      d.available &&
+      String(d.platform_name).toLowerCase() === "ios" &&
+      /^iPhone 1[5-9]/.test(String(d.name)) &&
+      d.name !== avoid
+  );
+  list.sort((a, b) => String(b.name).localeCompare(String(a.name), "en", { numeric: true }));
+  if (!list.length) throw new Error("No free real iPhone 15 or newer right now");
+  return String(list[0].name);
+}
+
 async function startReady(args: Record<string, unknown>) {
   let r = await call("startSession", {
     name: `Hosted MCP live: ${args.deviceName ?? args.platform}`,
@@ -171,7 +190,9 @@ describe.skipIf(!live)("live: real hub and devices", () => {
     async () => {
       const sid = await startReady({
         platform: "iOS",
-        deviceName: process.env.TB_LIVE_IOS_APP_DEVICE ?? "iPhone 16 Pro",
+        deviceName:
+          process.env.TB_LIVE_IOS_APP_DEVICE ??
+          (await freeIphone(process.env.TB_LIVE_IOS ?? "iPhone 17 Pro")),
         platformVersion: process.env.TB_LIVE_IOS_VERSION,
         app: "https://testingbot.com/appium/sample.ipa",
       });

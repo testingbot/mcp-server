@@ -41,6 +41,7 @@ interface NativeEl {
   type: "field" | "label" | "button" | "wrapper";
   value: string;
   secure?: boolean;
+  noId?: boolean; // no resource id / accessibility id (found by position only)
   x: number;
   y: number;
   w: number;
@@ -77,6 +78,7 @@ class NativeApp {
       { id: "reset", aid: "Reset", type: "button", value: "", ...box(300) },
       { id: "pin", aid: "pin", type: "field", value: "", secure: true, ...box(360) },
       { id: "more", aid: "More", type: "button", value: "", ...box(420) },
+      { id: "note", aid: "note", type: "field", value: "", noId: true, ...box(480) },
     ];
     this.shift = Math.round(200 * s);
   }
@@ -91,9 +93,9 @@ class NativeApp {
     const v = value;
     switch (using) {
       case "accessibility id":
-        return this.els.filter((e) => e.aid === v);
+        return this.els.filter((e) => !e.noId && e.aid === v);
       case "id":
-        return this.els.filter((e) => e.aid === v || `com.example:id/${e.aid}` === v);
+        return this.els.filter((e) => !e.noId && (e.aid === v || `com.example:id/${e.aid}` === v));
       case "-android uiautomator": {
         const m = /resourceId\("(?:[\w.]+:id\/)?(\w+)"\)|description\("([^"]+)"\)/.exec(v);
         return m ? this.els.filter((e) => e.aid === (m[1] ?? m[2])) : [];
@@ -138,7 +140,7 @@ class NativeApp {
       const nodes = this.els
         .map(
           (e) =>
-            `<${this.tagName(e)} index="0" text="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" password="${Boolean(e.secure)}" resource-id="com.example:id/${e.aid}" content-desc="${e.type === "button" ? e.aid : ""}" clickable="${e.type !== "label"}" displayed="true" bounds="[${e.x},${e.y}][${e.x + e.w},${e.y + e.h}]" />`
+            `<${this.tagName(e)} index="0" text="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" password="${Boolean(e.secure)}" resource-id="${e.noId ? "" : `com.example:id/${e.aid}`}" content-desc="${e.type === "button" ? e.aid : ""}" clickable="${e.type !== "label"}" displayed="true" bounds="[${e.x},${e.y}][${e.x + e.w},${e.y + e.h}]" />`
         )
         .join("");
       return `<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0"><android.widget.FrameLayout bounds="[0,0][1080,2400]" clickable="false">${nodes}</android.widget.FrameLayout></hierarchy>`;
@@ -146,7 +148,7 @@ class NativeApp {
     const nodes = this.els
       .map(
         (e) =>
-          `<${this.tagName(e)} type="${this.tagName(e)}" name="${e.aid}" label="${e.type === "label" ? esc(e.value) : e.aid}" value="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" enabled="true" visible="true" x="${e.x}" y="${e.y}" width="${e.w}" height="${e.h}"/>`
+          `<${this.tagName(e)} type="${this.tagName(e)}" name="${e.noId ? "" : e.aid}" label="${e.type === "label" ? esc(e.value) : e.aid}" value="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" enabled="true" visible="true" x="${e.x}" y="${e.y}" width="${e.w}" height="${e.h}"/>`
       )
       .join("");
     return `<?xml version="1.0" encoding="UTF-8"?><AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Calc" label="Calc" visible="true" x="0" y="0" width="390" height="844"><XCUIElementTypeWindow type="XCUIElementTypeWindow" visible="true" x="0" y="0" width="390" height="844">${nodes}</XCUIElementTypeWindow></XCUIElementTypeApplication></AppiumAUT>`;

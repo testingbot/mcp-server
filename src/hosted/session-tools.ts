@@ -38,6 +38,7 @@ interface ElementTarget {
   // id), and its class, so a tap on an old id never hits whatever moved there.
   locator?: { using: string; value: string };
   cls?: string;
+  input?: boolean; // a text field's label is its text, which typing changes
 }
 
 export const STALE_ELEMENT =
@@ -710,7 +711,7 @@ export function addSessionTools(
     const still = nativeElements(xml, e.platform as "android" | "ios").some(
       (el) =>
         el.cls === t.cls &&
-        (el.label || el.cls) === t.label &&
+        (t.input || (el.label || el.cls) === t.label) &&
         Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
         Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
     );
@@ -967,6 +968,7 @@ export function addSessionTools(
             label: el.label || el.cls,
             locator: el.locator,
             cls: el.cls,
+            input: el.input,
           });
           const state = el.secure ? " (password field)" : el.input ? ` value "${el.label}"` : "";
           lines.push(

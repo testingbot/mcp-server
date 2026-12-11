@@ -62,6 +62,25 @@ describe.each([
     await call("stopSession", { sessionId: sid });
   });
 
+  it("keeps an id-less text field's id valid after typing changes its text", async () => {
+    // Found again by class and position only: its label is its text.
+    const { call, sid, app } = await start(`70${name.length}3`, caps);
+    const list = textOf(await call("getSessionElements", { sessionId: sid }));
+    const lines = list.split("\n").filter((l) => /^e\d+ (EditText|TextField)/.test(l));
+    const note = lines.at(-1)!.split(" ")[0];
+    for (const ch of ["ab", "c"]) {
+      const r = await call("typeText", {
+        sessionId: sid,
+        elementId: note,
+        text: ch,
+        screenshot: false,
+      });
+      expect(r.isError, textOf(r)).toBeFalsy();
+    }
+    expect(app!.get("note")!.value).toBe("abc");
+    await call("stopSession", { sessionId: sid });
+  });
+
   it("hides password values and filters with query", async () => {
     const { call, sid, app } = await start(`70${name.length}2`, caps);
     const pin = idFor(
