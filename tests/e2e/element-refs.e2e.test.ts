@@ -81,6 +81,41 @@ describe.each([
     await call("stopSession", { sessionId: sid });
   });
 
+  it("follows an id-less field the soft keyboard panned away", async () => {
+    const { call, sid, app } = await start(`70${name.length}4`, caps);
+    app!.panOnKeyboard = true;
+    const list = textOf(await call("getSessionElements", { sessionId: sid }));
+    const lines = list.split("\n").filter((l) => /^e\d+ (EditText|TextField)/.test(l));
+    const note = lines.at(-1)!.split(" ")[0];
+    for (const ch of ["x", "y"]) {
+      const r = await call("typeText", {
+        sessionId: sid,
+        elementId: note,
+        text: ch,
+        screenshot: false,
+      });
+      expect(r.isError, textOf(r)).toBeFalsy();
+    }
+    expect(app!.panned).toBe(true);
+    expect(app!.get("note")!.value).toBe("xy");
+    await call("stopSession", { sessionId: sid });
+  });
+
+  it("lists what a text field holds", async () => {
+    const { call, sid } = await start(`70${name.length}5`, caps);
+    await call("typeText", {
+      sessionId: sid,
+      using: "accessibility id",
+      value: "inputB",
+      text: "31",
+      screenshot: false,
+    });
+    const list = textOf(await call("getSessionElements", { sessionId: sid }));
+    // iOS labels a field by its name; Android shows its text as the label.
+    expect(list).toMatch(name === "iOS" ? /TextField: inputB value "31"/ : /EditText: 31/);
+    await call("stopSession", { sessionId: sid });
+  });
+
   it("hides password values and filters with query", async () => {
     const { call, sid, app } = await start(`70${name.length}2`, caps);
     const pin = idFor(

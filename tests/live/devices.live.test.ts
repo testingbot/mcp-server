@@ -66,9 +66,13 @@ afterAll(async () => {
 });
 
 // Start, then poll until ready (real devices can take minutes).
-// A real iPhone that is free right now (not `avoid`), newest first. Most
+// A real device that is free right now (not `avoid`), newest name first. Most
 // models are one phone, so a fixed model is often busy or resetting (TB-1479).
-async function freeIphone(avoid?: string): Promise<string> {
+async function freeDevice(
+  platform: "ios" | "android",
+  name: RegExp,
+  avoid?: string
+): Promise<string> {
   const auth = Buffer.from(`${process.env.TB_KEY}:${process.env.TB_SECRET}`).toString("base64");
   const res = await fetch("https://api.testingbot.com/v1/devices/available", {
     headers: { Authorization: `Basic ${auth}` },
@@ -76,12 +80,12 @@ async function freeIphone(avoid?: string): Promise<string> {
   const list = ((await res.json()) as any[]).filter(
     (d) =>
       d.available &&
-      String(d.platform_name).toLowerCase() === "ios" &&
-      /^iPhone 1[5-9]/.test(String(d.name)) &&
+      String(d.platform_name).toLowerCase() === platform &&
+      name.test(String(d.name)) &&
       d.name !== avoid
   );
   list.sort((a, b) => String(b.name).localeCompare(String(a.name), "en", { numeric: true }));
-  if (!list.length) throw new Error("No free real iPhone 15 or newer right now");
+  if (!list.length) throw new Error(`No free real ${platform} device matching ${name} right now`);
   return String(list[0].name);
 }
 
@@ -146,7 +150,13 @@ describe.skipIf(!live)("live: real hub and devices", () => {
     async () => {
       const sid = await startReady({
         platform: "Android",
-        deviceName: process.env.TB_LIVE_ANDROID_APP_DEVICE ?? "Pixel 10",
+        deviceName:
+          process.env.TB_LIVE_ANDROID_APP_DEVICE ??
+          (await freeDevice(
+            "android",
+            /^(Pixel (8|9|10)|Galaxy S2[3-6])/,
+            process.env.TB_LIVE_ANDROID
+          )),
         app: "https://testingbot.com/appium/sample.apk",
       });
       // The sample app pre-fills both fields with 0: type into the listed
@@ -192,7 +202,7 @@ describe.skipIf(!live)("live: real hub and devices", () => {
         platform: "iOS",
         deviceName:
           process.env.TB_LIVE_IOS_APP_DEVICE ??
-          (await freeIphone(process.env.TB_LIVE_IOS ?? "iPhone 17 Pro")),
+          (await freeDevice("ios", /^iPhone 1[5-9]/, process.env.TB_LIVE_IOS ?? "iPhone 17 Pro")),
         platformVersion: process.env.TB_LIVE_IOS_VERSION,
         app: "https://testingbot.com/appium/sample.ipa",
       });

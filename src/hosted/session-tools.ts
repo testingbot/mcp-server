@@ -39,6 +39,11 @@ interface ElementTarget {
   locator?: { using: string; value: string };
   cls?: string;
   input?: boolean; // a text field's label is its text, which typing changes
+  // Position among listed elements of the same class (and label, unless a
+  // text field), and how many there were: the soft keyboard pans the window,
+  // so an id-less field is found again by order, not by coordinates.
+  ordinal?: number;
+  peers?: number;
 }
 
 export const STALE_ELEMENT =
@@ -478,6 +483,7 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
     tappable: boolean;
     input: boolean;
     secure: boolean;
+    value?: string; // a text field's content (never for password fields)
     locator?: { using: string; value: string };
   }[] = [];
   for (const m of xml.matchAll(/<([\w.]+)\s([^>]*?)\/?>/g)) {
@@ -525,8 +531,12 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
     } else if (a.name) {
       locator = { using: "accessibility id", value: a.name };
     }
+    // Android puts a field's content in text (so it is the label); XCUITest
+    // labels a field by its accessibility name and keeps the content in value.
+    const value = !input || secure ? undefined : platform === "android" ? a.text : a.value;
     out.push({
       cls: cls.replace(/^android\.widget\.|^XCUIElementType/, ""),
+      value: value === undefined ? undefined : value.slice(0, 80),
       label: secure ? "(password field)" : label.slice(0, 80),
       x,
       y,
@@ -708,15 +718,21 @@ export function addSessionTools(
       return { ...t, x: best.x, y: best.y };
     }
     const xml = String(await hub.request("GET", hub.s(id, "/source")));
-    const still = nativeElements(xml, e.platform as "android" | "ios").some(
-      (el) =>
-        el.cls === t.cls &&
-        (t.input || (el.label || el.cls) === t.label) &&
-        Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
-        Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
-    );
-    if (!still) throw new Error(STALE_ELEMENT);
-    return t;
+    const peers = nativeElements(xml, e.platform as "android" | "ios")
+      .slice(0, MAX_ELEMENTS)
+      .filter((el) => el.cls === t.cls && (t.input || (el.label || el.cls) === t.label));
+    // Same number of such elements as when listed: take the same one, wherever
+    // it is now. Otherwise only an element still at the same spot will do.
+    const same =
+      t.peers !== undefined && peers.length === t.peers && t.ordinal !== undefined
+        ? peers[t.ordinal]
+        : peers.find(
+            (el) =>
+              Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
+              Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
+          );
+    if (!same) throw new Error(STALE_ELEMENT);
+    return { ...t, x: Math.round(same.x + same.w / 2), y: Math.round(same.y + same.h / 2) };
   }
 
   async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
@@ -960,8 +976,15 @@ export function addSessionTools(
       if (e.kind === "native") {
         const xml = String(await hub.request("GET", hub.s(id, "/source")));
         const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
+        const peerKey = (el: (typeof els)[number]) =>
+          el.input ? el.cls : `${el.cls}\u0000${el.label}`;
+        const peerCount = new Map<string, number>();
+        for (const el of els) peerCount.set(peerKey(el), (peerCount.get(peerKey(el)) ?? 0) + 1);
+        const seen = new Map<string, number>();
         els.forEach((el, i) => {
           const key = `e${i + 1}`;
+          const ordinal = seen.get(peerKey(el)) ?? 0;
+          seen.set(peerKey(el), ordinal + 1);
           e.elements.set(key, {
             x: Math.round(el.x + el.w / 2),
             y: Math.round(el.y + el.h / 2),
@@ -969,11 +992,15 @@ export function addSessionTools(
             locator: el.locator,
             cls: el.cls,
             input: el.input,
+            ordinal,
+            peers: peerCount.get(peerKey(el)),
           });
-          const state = el.secure ? " (password field)" : el.input ? ` value "${el.label}"` : "";
-          lines.push(
-            `${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${el.secure ? "(password field)" : el.label || "(no label)"}${el.input && !el.secure ? state : ""}`
-          );
+          const shown = el.secure ? "(password field)" : el.label || "(no label)";
+          const value =
+            el.input && !el.secure && el.value !== undefined && el.value !== el.label
+              ? ` value "${el.value}"`
+              : "";
+          lines.push(`${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${shown}${value}`);
         });
       } else {
         const page = await hub.request("POST", hub.s(id, "/execute/sync"), {

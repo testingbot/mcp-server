@@ -53,6 +53,16 @@ class NativeApp {
   orientation = "PORTRAIT";
   presses: string[] = [];
   shift = 0;
+  // Like a real phone's soft keyboard: focusing a field pans everything up.
+  panOnKeyboard = false;
+  panned = false;
+  focus(id: string) {
+    this.activeId = id;
+    if (this.panOnKeyboard && !this.panned) {
+      this.panned = true;
+      for (const e of this.els) e.y -= 120;
+    }
+  }
   // "More" changes the screen: Reset disappears and field A moves down.
   changeScreen() {
     this.els = this.els.filter((e) => e.id !== "reset");
@@ -161,7 +171,7 @@ class NativeApp {
   tap(x: number, y: number) {
     const e = this.hit(x, y);
     if (!e) return;
-    if (e.type === "field") this.activeId = e.id;
+    if (e.type === "field") this.focus(e.id);
     if (e.id === "more") this.changeScreen();
     if (e.id === "reset") {
       this.get("fieldA")!.value = "";
@@ -443,7 +453,7 @@ export async function startHub(opts: { chromedriverUrl?: string } = {}) {
           return send(res, 200, e.type === "wrapper" ? null : e.value);
         case "click":
           app.tap(e.x + 1, e.y + 1);
-          if (e.type === "field") app.activeId = e.id;
+          if (e.type === "field") app.focus(e.id);
           return send(res, 200, null);
         case "clear":
           // XCUITest number pads: clear succeeds and changes nothing.

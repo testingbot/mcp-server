@@ -54,4 +54,4 @@ It authenticates with the dev-only `key:secret` path, which is refused unless th
 
 Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS`, `TB_LIVE_IOS_APP_DEVICE` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.
 
-Most real iPhone models are a single phone, which needs about 10 minutes of cleanup after each session. A request for a model whose phone is busy or resetting waits in the hub's queue and times out after 330 s. So the app case picks a real iPhone (15 or newer) that the devices API shows as free, other than the Safari model. Back-to-back runs on a fixed model will fail.
+Most real iPhone models are a single phone, which needs about 10 minutes of cleanup after each session. A request for a model whose phone is busy or resetting waits in the hub's queue and times out after 330 s. So the app cases pick a real phone the devices API shows as free (iPhone 15 or newer other than the Safari model; a recent Pixel or Galaxy). Back-to-back runs on a fixed model will fail.
