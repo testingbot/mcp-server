@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import logger from "../lib/logger.js";
 import { createBearerApi } from "./bearer-api.js";
 import { createHostedMcpServer } from "./hosted-server.js";
+import { Principal, SessionRegistry } from "./session-tools.js";
 import { Introspector, TokenInfo, tokenDigest } from "./introspection.js";
 import { RateLimiter } from "./rate-limit.js";
 import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy.js";
@@ -36,6 +37,12 @@ export interface HostedAppOptions {
   toolTimeoutMs?: number;
   // Test seam: build the API client for a token.
   apiFactory?: (token: string | null, apiBase: string) => any;
+  // Interactive sessions (session-tools.ts); default: the process-wide one.
+  sessionRegistry?: SessionRegistry;
+  // Local development only: start hub sessions with these "key:secret"
+  // credentials instead of the caller's bearer, for a hub that does not accept
+  // OAuth tokens yet. Refused unless the resource URL is on localhost.
+  devHubBasicAuth?: string;
 }
 
 const SCOPE_RANK: Record<HostedScope, number> = { public: 0, "mcp:read": 1, "mcp:write": 2 };
@@ -68,6 +75,13 @@ export function createHostedApp(opts: HostedAppOptions) {
   const app = express();
   const policies = opts.policies ?? hostedToolPolicies();
   const limiter = opts.rateLimiter ?? new RateLimiter();
+  const devHubAuth = opts.devHubBasicAuth || undefined;
+  if (
+    devHubAuth &&
+    !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(opts.resourceUrl).hostname)
+  ) {
+    throw new Error("devHubBasicAuth is for local development only (resource URL on localhost).");
+  }
   const apiFactory = opts.apiFactory ?? createBearerApi;
   const prmUrl = protectedResourceMetadataUrl(opts.resourceUrl);
   const allowedHosts = new Set(opts.allowedHosts.map((h) => h.toLowerCase()));
@@ -184,6 +198,13 @@ export function createHostedApp(opts: HostedAppOptions) {
     }
 
     const api = apiFactory(info ? token : null, opts.apiBase);
+    const principal: Principal | null =
+      info?.sub && token
+        ? {
+            sub: String(info.sub),
+            auth: devHubAuth ? { basic: devHubAuth } : { bearer: token },
+          }
+        : null;
     const server = createHostedMcpServer({
       api,
       config: {
@@ -193,6 +214,8 @@ export function createHostedApp(opts: HostedAppOptions) {
         "api-base": opts.apiBase,
       },
       policies,
+      principal,
+      registry: opts.sessionRegistry,
       timeoutMs: opts.toolTimeoutMs,
       onToolCall: (tool, ms, isError) =>
         logger.info(

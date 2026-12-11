@@ -62,6 +62,21 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   retryMaestroRun: write("Retry a Maestro run"),
   uploadMaestroFlows: write("Upload Maestro flows (inline)"),
   runAppAutomateTest: write("Run Espresso/XCUITest"),
+
+  // Interactive WebDriver/Appium sessions (session-tools.ts). Looking at a
+  // session is a read; anything that starts it or acts on the device is a write.
+  startSession: write("Start a browser or device session"),
+  getSessionStatus: read("Session status"),
+  getSessionScreenshot: read("Session screenshot"),
+  getSessionElements: read("Elements on screen"),
+  findElements: read("Find elements"),
+  tap: write("Tap"),
+  typeText: write("Type text"),
+  swipe: write("Swipe or scroll"),
+  pressButton: write("Press a button"),
+  openUrl: write("Open a URL"),
+  executeScript: write("Run JavaScript in the page"),
+  stopSession: write("Stop a session", { idempotent: true }),
 };
 
 // Deleting tests, builds, stored files and tunnels is held back in early

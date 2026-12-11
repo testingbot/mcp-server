@@ -12,6 +12,8 @@ import { Introspector } from "./hosted/introspection.js";
 //   OAUTH_INTROSPECT_SECRET shared secret (oauth.introspect_secret in Rails)
 //   MCP_ALLOWED_HOSTS      comma list, default: the host of MCP_PUBLIC_URL
 //   MCP_HOSTED_DESTRUCTIVE_TOOLS=1  also offer the delete* tools
+//   TB_HUB_URL             WebDriver hub for startSession (default https://hub.testingbot.com/wd/hub)
+//   MCP_DEV_HUB_BASIC_AUTH key:secret for the hub, local development only (localhost resource URL)
 export async function startHttp(argv: string[] = process.argv): Promise<void> {
   const portIdx = argv.indexOf("--port");
   const port = Number(portIdx >= 0 ? argv[portIdx + 1] : (process.env.PORT ?? 3100));
@@ -40,6 +42,7 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
       .map((h) => h.trim())
       .filter(Boolean),
     documentationUrl: "https://testingbot.com/support/ai/mcp/remote",
+    devHubBasicAuth: process.env.MCP_DEV_HUB_BASIC_AUTH,
   });
 
   const server = app.listen(port, bind, () => {

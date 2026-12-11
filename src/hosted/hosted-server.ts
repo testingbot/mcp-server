@@ -15,6 +15,7 @@ import addLogTools from "../tools/logs.js";
 import addMaestroTools from "../tools/maestro.js";
 import addAppAutomateTools from "../tools/app-automate.js";
 import { annotationsFor, HostedToolPolicy } from "./tool-policy.js";
+import { addSessionTools, Principal, SessionRegistry, sessionRegistry } from "./session-tools.js";
 
 const require = createRequire(import.meta.url);
 const packageJson = require("../../package.json");
@@ -25,6 +26,7 @@ export const HOSTED_INSTRUCTIONS =
   "account: Selenium/Playwright test results, builds, screenshots, stored apps, tunnels, and Maestro, " +
   "Espresso and XCUITest runs on real and virtual devices. Runs are asynchronous: start one, then poll its " +
   "status tool. Tools that start or change something use the user's minutes; confirm with the user first. " +
+  "To test a site or app by hand, call startSession, then screenshot after every tap or typeText, and stopSession at the end. " +
   "Local files cannot be uploaded here; use the local npx @testingbot/mcp-server for that.";
 
 export const TOOL_TIMEOUT_MS = 60_000;
@@ -56,7 +58,9 @@ const ADDERS = [
 export function buildHostedTools(
   api: any,
   config: TestingBotConfig,
-  policies: Record<string, HostedToolPolicy>
+  policies: Record<string, HostedToolPolicy>,
+  principal: Principal | null = null,
+  registry: SessionRegistry = sessionRegistry()
 ): Record<string, ToolDef> {
   const host = {
     tool: (
@@ -73,6 +77,7 @@ export function buildHostedTools(
   };
   const all: Record<string, ToolDef> = {};
   for (const adder of ADDERS) Object.assign(all, (adder as any)(host, api, config));
+  Object.assign(all, addSessionTools(registry, principal));
 
   const tools: Record<string, ToolDef> = {};
   for (const name of Object.keys(policies)) {
@@ -126,10 +131,18 @@ export function createHostedMcpServer(opts: {
   api: any;
   config: TestingBotConfig;
   policies: Record<string, HostedToolPolicy>;
+  principal?: Principal | null;
+  registry?: SessionRegistry;
   timeoutMs?: number;
   onToolCall?: (name: string, ms: number, isError: boolean) => void;
 }): McpServer {
-  const tools = buildHostedTools(opts.api, opts.config, opts.policies);
+  const tools = buildHostedTools(
+    opts.api,
+    opts.config,
+    opts.policies,
+    opts.principal ?? null,
+    opts.registry ?? sessionRegistry()
+  );
   const server = new McpServer(
     { name: packageJson.name, version: packageJson.version, title: "TestingBot" },
     { capabilities: { tools: {} }, instructions: HOSTED_INSTRUCTIONS }

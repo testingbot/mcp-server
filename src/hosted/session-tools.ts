@@ -1,0 +1,1090 @@
+import crypto from "crypto";
+import { z } from "zod";
+import sharp from "sharp";
+import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
+
+// Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
+//
+// A chat client cannot run a WebDriver client of its own, so these tools drive
+// one session on the TestingBot hub on the user's behalf:
+//   - desktop browsers (Chrome, Edge, Firefox, Safari): plain W3C WebDriver;
+//   - mobile browsers (Chrome on Android, Safari on iOS): WebDriver through
+//     Appium on the hub, on real devices or emulators/simulators;
+//   - native apps (an app stored on TestingBot, tb://...): Appium
+//     (UiAutomator2 / XCUITest).
+//
+// The model gets an opaque handle from startSession and passes it back on
+// every call. The handle maps to the hub session in this process and is bound
+// to the OAuth user (`sub`) that started it: another user's handle reads as
+// "not found". A restart of this process forgets the handles; the hub ends the
+// orphaned session after its idle timeout.
+
+export type SessionKind = "desktop" | "mobile-browser" | "native";
+
+export interface Principal {
+  sub: string;
+  auth: HubAuth;
+}
+
+interface ElementTarget {
+  webId?: string; // a W3C element reference
+  x?: number; // centre, in pointer (viewport / window) units
+  y?: number;
+  label: string;
+}
+
+interface Entry {
+  handle: string;
+  owner: string;
+  kind: SessionKind;
+  platform: "android" | "ios" | "desktop";
+  state: "starting" | "ready" | "failed" | "stopped";
+  hubSessionId?: string;
+  error?: string;
+  startedAt: number;
+  lastUsed: number;
+  auth: HubAuth;
+  pending?: Promise<void>;
+  elements: Map<string, ElementTarget>;
+  // Pointer units per pixel of the last screenshot we returned.
+  shotScale?: number;
+  description: string;
+}
+
+export interface SessionToolsOptions {
+  hubUrl?: string;
+  fetchImpl?: typeof fetch;
+  startWaitMs?: number; // how long startSession blocks before returning "starting"
+  sessionStartTimeoutMs?: number;
+  maxSessionsPerUser?: number;
+  screenshotMaxSide?: number;
+  now?: () => number;
+}
+
+const DEFAULTS = {
+  startWaitMs: 40_000,
+  sessionStartTimeoutMs: 330_000,
+  maxSessionsPerUser: 3,
+  screenshotMaxSide: 1000,
+};
+
+// Sessions forget themselves on the hub after this long without a command.
+export const IDLE_TIMEOUT_S = 300;
+export const MAX_DURATION_S = 1800;
+const MAX_ELEMENTS = 120;
+// Element names (tag or class) that take text, across browsers, XCUITest and UiAutomator2.
+const INPUT_TAG =
+  /^(input|textarea|XCUIElementType(TextField|SecureTextField|SearchField|TextView)|android\.widget\.(EditText|AutoCompleteTextView|MultiAutoCompleteTextView))$/i;
+
+export class SessionRegistry {
+  private entries = new Map<string, Entry>();
+  readonly opts: Required<Omit<SessionToolsOptions, "hubUrl" | "fetchImpl">> &
+    Pick<SessionToolsOptions, "hubUrl" | "fetchImpl">;
+
+  constructor(opts: SessionToolsOptions = {}) {
+    this.opts = {
+      ...DEFAULTS,
+      now: Date.now,
+      ...opts,
+    } as any;
+  }
+
+  client(auth: HubAuth): HubClient {
+    return new HubClient({ hubUrl: this.opts.hubUrl, auth, fetchImpl: this.opts.fetchImpl });
+  }
+
+  add(e: Entry) {
+    this.entries.set(e.handle, e);
+  }
+
+  get(handle: string, owner: string): Entry | undefined {
+    const e = this.entries.get(String(handle ?? ""));
+    return e && e.owner === owner ? e : undefined;
+  }
+
+  activeFor(owner: string): Entry[] {
+    const idleCutoff = this.opts.now() - IDLE_TIMEOUT_S * 1000;
+    return [...this.entries.values()].filter(
+      (e) =>
+        e.owner === owner &&
+        (e.state === "starting" || (e.state === "ready" && e.lastUsed > idleCutoff))
+    );
+  }
+
+  // Drop entries the hub has certainly ended (idle or max duration passed).
+  prune() {
+    const now = this.opts.now();
+    for (const [k, e] of this.entries) {
+      const idle = now - e.lastUsed > IDLE_TIMEOUT_S * 1000 + 60_000;
+      const old = now - e.startedAt > MAX_DURATION_S * 1000 + 60_000;
+      if (e.state !== "starting" && (idle || old)) this.entries.delete(k);
+    }
+  }
+}
+
+let defaultRegistry: SessionRegistry | undefined;
+export function sessionRegistry(): SessionRegistry {
+  defaultRegistry ??= new SessionRegistry({ hubUrl: process.env.TB_HUB_URL });
+  return defaultRegistry;
+}
+
+type ToolDef = {
+  name: string;
+  description: string;
+  schema: any;
+  handler: (args: any) => Promise<any>;
+};
+
+const text = (t: string) => ({ content: [{ type: "text", text: t }] });
+const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
+
+const LOCATOR_STRATEGIES = [
+  "css selector",
+  "xpath",
+  "id",
+  "accessibility id",
+  "link text",
+  "partial link text",
+  "-android uiautomator",
+  "-ios predicate string",
+  "-ios class chain",
+  "class name",
+] as const;
+
+const handleArg = z.string().describe("The sessionId returned by startSession.");
+const locatorArgs = {
+  using: z
+    .enum(LOCATOR_STRATEGIES)
+    .optional()
+    .describe(
+      "Locator strategy, as in WebDriver/Appium: 'css selector' or 'xpath' for web pages; 'accessibility id', 'id', 'xpath', '-android uiautomator', '-ios predicate string' or '-ios class chain' for native apps."
+    ),
+  value: z.string().optional().describe("Locator value for `using`."),
+};
+
+export function testUrl(hubSessionId: string) {
+  return `https://testingbot.com/members/tests/${encodeURIComponent(hubSessionId)}`;
+}
+
+function describeTarget(args: any): string {
+  const where = args.deviceName
+    ? `${args.deviceName}${args.platformVersion ? ` (${args.platform} ${args.platformVersion})` : ` (${args.platform})`}`
+    : `${args.platform}`;
+  const what = args.app
+    ? `app ${args.app}`
+    : `${args.browserName}${args.browserVersion ? ` ${args.browserVersion}` : ""}`;
+  return `${what} on ${where}${args.deviceName ? (args.realDevice === false ? ", emulator/simulator" : ", real device") : ""}`;
+}
+
+export function buildCapabilities(args: any): {
+  caps: Record<string, any>;
+  kind: SessionKind;
+  platform: Entry["platform"];
+} {
+  const isMobile = Boolean(args.deviceName) || /^(android|ios)$/i.test(String(args.platform ?? ""));
+  const platformLower = String(args.platform ?? "").toLowerCase();
+  const tb: Record<string, unknown> = {
+    name: args.name || "Hosted MCP session",
+    build: "Hosted MCP",
+    idletimeout: IDLE_TIMEOUT_S,
+    maxduration: MAX_DURATION_S,
+  };
+  if (!isMobile) {
+    if (args.app)
+      throw new Error("`app` needs a mobile `platform` (Android or iOS) and a `deviceName`.");
+    if (args.screenResolution) tb["screen-resolution"] = args.screenResolution;
+    return {
+      kind: "desktop",
+      platform: "desktop",
+      caps: {
+        browserName: args.browserName || "chrome",
+        ...(args.browserVersion ? { browserVersion: args.browserVersion } : {}),
+        platformName: args.platform || "WIN11",
+        "tb:options": tb,
+      },
+    };
+  }
+  if (platformLower !== "android" && platformLower !== "ios") {
+    throw new Error("For a device set `platform` to 'Android' or 'iOS'.");
+  }
+  if (!args.deviceName) throw new Error("Set `deviceName` (from getDevices) for a mobile session.");
+  if (args.realDevice !== false) tb.realDevice = true;
+  const ios = platformLower === "ios";
+  const caps: Record<string, any> = {
+    platformName: ios ? "iOS" : "Android",
+    "appium:deviceName": args.deviceName,
+    ...(args.platformVersion ? { "appium:platformVersion": String(args.platformVersion) } : {}),
+    "appium:automationName": ios ? "XCUITest" : "UiAutomator2",
+    "tb:options": tb,
+  };
+  if (args.app) {
+    if (!/^(tb:\/\/|https:\/\/)/.test(String(args.app))) {
+      throw new Error(
+        "`app` must be a tb:// id from getStorageFiles or uploadRemoteFile, or an https URL."
+      );
+    }
+    caps["appium:app"] = args.app;
+    return { kind: "native", platform: ios ? "ios" : "android", caps };
+  }
+  caps.browserName = args.browserName || (ios ? "safari" : "chrome");
+  return { kind: "mobile-browser", platform: ios ? "ios" : "android", caps };
+}
+
+function isEndedSession(err: unknown): boolean {
+  return (
+    err instanceof HubError &&
+    (err.error === "invalid session id" ||
+      /terminated or not started|session .*not found|invalid session id/i.test(err.message))
+  );
+}
+
+function hubMessage(err: unknown): string {
+  if (err instanceof HubError) {
+    if (err.status === 401 || err.status === 403) {
+      return "TestingBot refused the session for this account. Check the plan includes this device or browser.";
+    }
+    return err.message;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+// Downscale and JPEG-encode a WebDriver screenshot so it fits a chat tool result.
+export async function encodeScreenshot(
+  base64Png: string,
+  maxSide: number
+): Promise<{ data: string; width: number; height: number; srcWidth: number }> {
+  const img = sharp(Buffer.from(base64Png, "base64"));
+  const meta = await img.metadata();
+  const srcWidth = meta.width ?? 0;
+  const srcHeight = meta.height ?? 0;
+  const scale = Math.min(1, maxSide / Math.max(srcWidth || 1, srcHeight || 1));
+  const width = Math.max(1, Math.round(srcWidth * scale));
+  const height = Math.max(1, Math.round(srcHeight * scale));
+  const buf = await img.resize(width, height).jpeg({ quality: 70 }).toBuffer();
+  return { data: buf.toString("base64"), width, height, srcWidth };
+}
+
+// Visible, interactive parts of a web page, tagged so a tap can find them again.
+const PAGE_ELEMENTS_SCRIPT = `
+const max = arguments[0];
+const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[onclick],h1,h2,h3,label';
+const out = [];
+let n = 0;
+for (const el of document.querySelectorAll(sel)) {
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
+  const st = getComputedStyle(el);
+  if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') continue;
+  n += 1;
+  el.setAttribute('data-tbmcp', String(n));
+  const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+  out.push({ n, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || el.getAttribute('role') || '', label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
+  if (out.length >= max) break;
+}
+return { elements: out, title: document.title, url: location.href, vw: innerWidth, vh: innerHeight };
+`;
+
+function parseAttrs(s: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  for (const m of s.matchAll(/([\w:-]+)="([^"]*)"/g)) attrs[m[1]] = decodeXml(m[2]);
+  return attrs;
+}
+function decodeXml(s: string) {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#10;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+// Appium page source -> the elements a person would look at or tap.
+export function nativeElements(xml: string, platform: "android" | "ios") {
+  const out: {
+    cls: string;
+    label: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    tappable: boolean;
+  }[] = [];
+  for (const m of xml.matchAll(/<([\w.]+)\s([^>]*?)\/?>/g)) {
+    const cls = m[1];
+    const a = parseAttrs(m[2]);
+    let x: number, y: number, w: number, h: number;
+    let label: string;
+    let tappable: boolean;
+    if (platform === "android") {
+      const b = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(a.bounds ?? "");
+      if (!b) continue;
+      x = +b[1];
+      y = +b[2];
+      w = +b[3] - x;
+      h = +b[4] - y;
+      label = (a.text || a["content-desc"] || "").trim();
+      tappable = a.clickable === "true" || a["long-clickable"] === "true";
+      if (a.displayed === "false") continue;
+      if (!label && !tappable) continue;
+      if (!label && a["resource-id"]) label = `#${a["resource-id"].split("/").pop()}`;
+    } else {
+      if (a.visible !== "true") continue;
+      x = Number(a.x);
+      y = Number(a.y);
+      w = Number(a.width);
+      h = Number(a.height);
+      label = (a.label || a.name || a.value || "").trim();
+      const t = (a.type || cls).replace("XCUIElementType", "");
+      tappable =
+        /^(Button|Cell|Link|TextField|SecureTextField|Switch|SearchField|TextView|Tab|Key|Slider|Image|Icon)$/.test(
+          t
+        );
+      if (!label && !tappable) continue;
+      // Containers repeat their children's labels; the children are listed.
+      if (/^(Window|Application|Other)$/.test(t)) continue;
+    }
+    if (!(w > 1 && h > 1)) continue;
+    out.push({
+      cls: cls.replace(/^android\.widget\.|^XCUIElementType/, ""),
+      label: label.slice(0, 80),
+      x,
+      y,
+      w,
+      h,
+      tappable,
+    });
+  }
+  return out;
+}
+
+export function addSessionTools(
+  registry: SessionRegistry,
+  principal: Principal | null
+): Record<string, ToolDef> {
+  const tools: Record<string, ToolDef> = {};
+  const need = (): Principal => {
+    if (!principal) throw new Error("Sign in to TestingBot to use sessions.");
+    return principal;
+  };
+
+  async function ready(handle: string): Promise<{ e: Entry; hub: HubClient; id: string }> {
+    const p = need();
+    registry.prune();
+    const e = registry.get(handle, p.sub);
+    if (!e) {
+      throw new Error(
+        "Unknown sessionId. It may have ended after 5 idle minutes; start a new session with startSession."
+      );
+    }
+    if (e.state === "starting") {
+      throw new Error("The session is still starting. Call getSessionStatus until it is ready.");
+    }
+    if (e.state === "failed") throw new Error(`The session could not start: ${e.error}`);
+    if (e.state === "stopped" || !e.hubSessionId) throw new Error("This session has been stopped.");
+    e.lastUsed = registry.opts.now();
+    return { e, hub: registry.client(e.auth), id: e.hubSessionId };
+  }
+
+  async function screenshotContent(e: Entry, hub: HubClient, id: string, caption: string) {
+    const png = await hub.request("GET", hub.s(id, "/screenshot"));
+    const shot = await encodeScreenshot(String(png), registry.opts.screenshotMaxSide);
+    // Pointer units (CSS px in a browser, window units in an app) per pixel of
+    // the image we return, so tap x/y can be given in image coordinates.
+    let pointerWidth: number | undefined;
+    try {
+      if (e.kind === "native") {
+        const rect = await hub.request("GET", hub.s(id, "/window/rect"));
+        pointerWidth = Number(rect?.width) || undefined;
+      } else {
+        const vw = await hub.request("POST", hub.s(id, "/execute/sync"), {
+          // Appium's XCUITest driver turns pointer actions in Safari into
+          // native taps in screen points, and the screenshot is the whole
+          // screen; elsewhere both are the CSS viewport.
+          script: e.platform === "ios" ? "return window.screen.width" : "return window.innerWidth",
+          args: [],
+        });
+        pointerWidth = Number(vw) || undefined;
+      }
+    } catch {
+      pointerWidth = undefined;
+    }
+    e.shotScale = pointerWidth ? pointerWidth / shot.width : undefined;
+    return {
+      content: [
+        { type: "image", data: shot.data, mimeType: "image/jpeg" },
+        { type: "text", text: `${caption} Screenshot ${shot.width}x${shot.height} px.` },
+      ],
+    };
+  }
+
+  async function resolveTarget(
+    e: Entry,
+    hub: HubClient,
+    id: string,
+    args: any,
+    preferInput = false
+  ): Promise<ElementTarget> {
+    if (args.elementId) {
+      const t = e.elements.get(String(args.elementId));
+      if (!t) {
+        throw new Error(
+          `Unknown elementId ${args.elementId}. Element ids change with every getSessionElements or findElements call; list them again.`
+        );
+      }
+      if (t.webId === undefined && t.x === undefined)
+        throw new Error("That element has no position.");
+      return t;
+    }
+    if (args.using && args.value) {
+      // Pages often repeat an element (a desktop and a mobile nav): take the
+      // first one that is displayed, as a person would.
+      const found = (await hub.request("POST", hub.s(id, "/elements"), {
+        using: args.using,
+        value: args.value,
+      })) as any[];
+      const ids = (found ?? []).map(elementId).filter((x): x is string => Boolean(x));
+      if (ids.length === 0) throw new Error(`No element matches ${args.using} "${args.value}".`);
+      let webId: string | undefined;
+      for (const candidate of ids.slice(0, 10)) {
+        const shown = await hub
+          .request("GET", hub.s(id, `/element/${candidate}/displayed`))
+          .catch(() => true);
+        if (!shown) continue;
+        if (!preferInput) {
+          webId = candidate;
+          break;
+        }
+        // A label and its field can share an accessibility id: type into the field.
+        const tag = String(
+          (await hub.request("GET", hub.s(id, `/element/${candidate}/name`)).catch(() => "")) ?? ""
+        );
+        if (INPUT_TAG.test(tag)) {
+          webId = candidate;
+          break;
+        }
+        webId ??= candidate;
+      }
+      if (!webId) {
+        throw new Error(
+          `${ids.length} element(s) match ${args.using} "${args.value}", but none is visible. Open the menu or scroll first, then try again.`
+        );
+      }
+      return { webId, label: `${args.using} "${args.value}"` };
+    }
+    if (typeof args.x === "number" && typeof args.y === "number") {
+      if (!e.shotScale)
+        throw new Error(
+          "Take a screenshot with getSessionScreenshot first; x/y are in its pixels."
+        );
+      return {
+        x: Math.round(args.x * e.shotScale),
+        y: Math.round(args.y * e.shotScale),
+        label: `(${args.x}, ${args.y})`,
+      };
+    }
+    throw new Error(
+      "Give an elementId, a locator (using + value), or x and y from the last screenshot."
+    );
+  }
+
+  async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
+    await hub.request("POST", hub.s(id, "/actions"), {
+      actions: [
+        {
+          type: "pointer",
+          id: "finger1",
+          parameters: { pointerType: kind === "desktop" ? "mouse" : "touch" },
+          actions: steps,
+        },
+      ],
+    });
+    try {
+      await hub.request("DELETE", hub.s(id, "/actions"));
+    } catch {
+      // Some drivers do not implement releaseActions; nothing is held anyway.
+    }
+  }
+
+  tools.startSession = {
+    name: "startSession",
+    description:
+      "Start an interactive TestingBot session and control it step by step: a desktop browser (WebDriver), a mobile browser on Android/iOS, or a native app (Appium), on real devices or emulators/simulators. " +
+      "Pick devices with getDevices and browsers with getBrowsers. Real devices can take 1-3 minutes to start: if this returns status 'starting', call getSessionStatus until it is 'ready'. " +
+      "Then use getSessionScreenshot after every action, getSessionElements or findElements to target elements, tap, typeText, swipe, pressButton, openUrl. " +
+      "Uses the account's minutes; the session ends after 5 idle minutes or 30 minutes in total. Always call stopSession when done.",
+    schema: {
+      platform: z
+        .string()
+        .describe(
+          "'Android' or 'iOS' for devices; for desktop an OS code such as 'WIN11', 'WIN10', 'SEQUOIA', 'SONOMA', 'LINUX'."
+        ),
+      deviceName: z
+        .string()
+        .optional()
+        .describe(
+          "Device name from getDevices, e.g. 'Galaxy S24' or 'iPhone 16'. Required for Android/iOS."
+        ),
+      platformVersion: z
+        .string()
+        .optional()
+        .describe("OS version from getDevices, e.g. '14' or '18.2'."),
+      realDevice: z
+        .boolean()
+        .optional()
+        .describe(
+          "Physical device (default true). Set false for an Android emulator or iOS simulator."
+        ),
+      browserName: z
+        .string()
+        .optional()
+        .describe(
+          "chrome, safari, firefox, edge. Defaults to chrome (Android, desktop) or safari (iOS). Ignored when `app` is set."
+        ),
+      browserVersion: z.string().optional().describe("Desktop browser version, e.g. 'latest'."),
+      app: z
+        .string()
+        .optional()
+        .describe(
+          "Native app to install and open: a tb:// id from getStorageFiles or uploadRemoteFile. Makes this an Appium app session."
+        ),
+      url: z.string().optional().describe("Page to open once a browser session is ready."),
+      screenResolution: z.string().optional().describe("Desktop only, e.g. '1920x1080'."),
+      name: z.string().optional().describe("Test name shown in the TestingBot dashboard."),
+    },
+    handler: async (args: any) => {
+      const p = need();
+      registry.prune();
+      if (registry.activeFor(p.sub).length >= registry.opts.maxSessionsPerUser) {
+        return fail(
+          `You already have ${registry.opts.maxSessionsPerUser} sessions open through this connector. Stop one with stopSession first.`
+        );
+      }
+      let built;
+      try {
+        built = buildCapabilities(args);
+      } catch (err) {
+        return fail(hubMessage(err));
+      }
+      if (args.url && !/^https?:\/\//i.test(String(args.url)))
+        return fail("`url` must start with http:// or https://.");
+      const now = registry.opts.now();
+      const e: Entry = {
+        handle: crypto.randomUUID(),
+        owner: p.sub,
+        kind: built.kind,
+        platform: built.platform,
+        state: "starting",
+        startedAt: now,
+        lastUsed: now,
+        auth: p.auth,
+        elements: new Map(),
+        description: describeTarget({ ...args, browserName: built.caps.browserName }),
+      };
+      registry.add(e);
+      const hub = registry.client(p.auth);
+      e.pending = (async () => {
+        try {
+          const s = await hub.newSession(built.caps, registry.opts.sessionStartTimeoutMs);
+          e.hubSessionId = s.sessionId;
+          if (args.url && e.kind !== "native") {
+            await hub.request(
+              "POST",
+              hub.s(s.sessionId, "/url"),
+              { url: String(args.url) },
+              60_000
+            );
+          }
+          e.state = "ready";
+        } catch (err) {
+          if (e.hubSessionId) {
+            e.state = "ready";
+            e.error = `Opening ${args.url} failed: ${hubMessage(err)}`;
+          } else {
+            e.state = "failed";
+            e.error = hubMessage(err);
+          }
+        } finally {
+          e.lastUsed = registry.opts.now();
+        }
+      })();
+      await Promise.race([e.pending, new Promise((r) => setTimeout(r, registry.opts.startWaitMs))]);
+      return statusResult(e);
+    },
+  };
+
+  async function statusResult(e: Entry) {
+    if (e.state === "starting") {
+      const s = Math.round((registry.opts.now() - e.startedAt) / 1000);
+      return text(
+        JSON.stringify({
+          sessionId: e.handle,
+          status: "starting",
+          target: e.description,
+          waitedSeconds: s,
+          next: "Call getSessionStatus with this sessionId in about 15 seconds.",
+        })
+      );
+    }
+    if (e.state === "failed")
+      return fail(`The session could not start (${e.description}): ${e.error}`);
+    if (e.state === "stopped")
+      return text(JSON.stringify({ sessionId: e.handle, status: "stopped" }));
+    const hub = registry.client(e.auth);
+    const info = {
+      sessionId: e.handle,
+      status: "ready",
+      kind: e.kind,
+      target: e.description,
+      testUrl: testUrl(e.hubSessionId!),
+      ...(e.error ? { warning: e.error } : {}),
+    };
+    try {
+      const shot = await screenshotContent(e, hub, e.hubSessionId!, "");
+      const caption = String((shot.content[1] as { text?: string }).text ?? "").trim();
+      shot.content[1] = { type: "text", text: `${JSON.stringify(info)} ${caption}` };
+      return shot;
+    } catch (err) {
+      return text(JSON.stringify({ ...info, screenshotError: hubMessage(err) }));
+    }
+  }
+
+  tools.getSessionStatus = {
+    name: "getSessionStatus",
+    description:
+      "Check a session started with startSession. Waits up to 25 s for a starting session; returns 'ready' with a screenshot, 'starting', or why it failed.",
+    schema: { sessionId: handleArg },
+    handler: async (args: any) => {
+      const p = need();
+      const e = registry.get(args.sessionId, p.sub);
+      if (!e) return fail("Unknown sessionId. Start a session with startSession.");
+      if (e.state === "starting" && e.pending) {
+        await Promise.race([e.pending, new Promise((r) => setTimeout(r, 25_000))]);
+      }
+      return statusResult(e);
+    },
+  };
+
+  tools.getSessionScreenshot = {
+    name: "getSessionScreenshot",
+    description:
+      "Screenshot of the session's screen (JPEG, at most 1000 px on the long side). tap and swipe x/y are in this image's pixels.",
+    schema: { sessionId: handleArg },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      return screenshotContent(e, hub, id, `${e.description}.`);
+    },
+  };
+
+  tools.getSessionElements = {
+    name: "getSessionElements",
+    description:
+      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText. Ids are only valid until the next getSessionElements or findElements call.",
+    schema: { sessionId: handleArg },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      e.elements.clear();
+      const lines: string[] = [];
+      if (e.kind === "native") {
+        const xml = String(await hub.request("GET", hub.s(id, "/source")));
+        const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
+        els.forEach((el, i) => {
+          const key = `e${i + 1}`;
+          e.elements.set(key, {
+            x: Math.round(el.x + el.w / 2),
+            y: Math.round(el.y + el.h / 2),
+            label: el.label || el.cls,
+          });
+          lines.push(
+            `${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${el.label || "(no label)"}`
+          );
+        });
+      } else {
+        const page = await hub.request("POST", hub.s(id, "/execute/sync"), {
+          script: PAGE_ELEMENTS_SCRIPT,
+          args: [MAX_ELEMENTS],
+        });
+        lines.push(`Page: ${page?.title ?? ""} ${page?.url ?? ""}`);
+        for (const el of page?.elements ?? []) {
+          const key = `e${el.n}`;
+          const found = await hub
+            .request("POST", hub.s(id, "/element"), {
+              using: "css selector",
+              value: `[data-tbmcp="${el.n}"]`,
+            })
+            .catch(() => null);
+          e.elements.set(key, {
+            webId: elementId(found) ?? undefined,
+            x: el.x,
+            y: el.y,
+            label: el.label || el.tag,
+          });
+          lines.push(
+            `${key} ${el.tag}${el.type ? `[${el.type}]` : ""}: ${el.label || "(no label)"}`
+          );
+        }
+      }
+      if (lines.length === 0 || (e.kind !== "native" && lines.length === 1))
+        lines.push("No visible elements found; use a screenshot and x/y.");
+      return text(lines.join("\n"));
+    },
+  };
+
+  tools.findElements = {
+    name: "findElements",
+    description:
+      "Find elements with a WebDriver/Appium locator (css selector, xpath, id, accessibility id, -android uiautomator, -ios predicate string, -ios class chain). Returns up to 20 with an elementId each for tap and typeText.",
+    schema: { sessionId: handleArg, using: locatorArgs.using.unwrap(), value: z.string() },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      const found =
+        (await hub.request("POST", hub.s(id, "/elements"), {
+          using: args.using,
+          value: args.value,
+        })) ?? [];
+      e.elements.clear();
+      const lines: string[] = [];
+      for (const [i, f] of (found as any[]).slice(0, 20).entries()) {
+        const webId = elementId(f);
+        if (!webId) continue;
+        let label = "";
+        try {
+          label = String((await hub.request("GET", hub.s(id, `/element/${webId}/text`))) ?? "")
+            .trim()
+            .slice(0, 80);
+        } catch {
+          label = "";
+        }
+        const key = `f${i + 1}`;
+        e.elements.set(key, { webId, label });
+        lines.push(`${key}: ${label || "(no text)"}`);
+      }
+      return text(
+        lines.length
+          ? `${found.length} found.\n${lines.join("\n")}`
+          : `No element matches ${args.using} "${args.value}".`
+      );
+    },
+  };
+
+  tools.tap = {
+    name: "tap",
+    description:
+      "Tap (click) an element: an elementId from getSessionElements/findElements, a locator (using + value), or x/y in the last screenshot's pixels.",
+    schema: {
+      sessionId: handleArg,
+      elementId: z.string().optional(),
+      ...locatorArgs,
+      x: z.number().optional(),
+      y: z.number().optional(),
+    },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      const t = await resolveTarget(e, hub, id, args);
+      const webId = t.webId;
+      if (webId) {
+        await hub.request("POST", hub.s(id, `/element/${webId}/click`));
+      } else {
+        await pointer(hub, id, e.kind, [
+          { type: "pointerMove", duration: 0, x: t.x, y: t.y, origin: "viewport" },
+          { type: "pointerDown", button: 0 },
+          { type: "pause", duration: 80 },
+          { type: "pointerUp", button: 0 },
+        ]);
+      }
+      return text(`Tapped ${t.label}. Take a screenshot to see the result.`);
+    },
+  };
+
+  // WebDriver clear, then backspaces for drivers where clear does nothing
+  // (XCUITest number pads). Fails loudly rather than appending to old text.
+  async function clearField(e: Entry, hub: HubClient, id: string, webId: string) {
+    await hub.request("POST", hub.s(id, `/element/${webId}/clear`)).catch(() => null);
+    // What the field holds: a DOM property in a browser, the value attribute in
+    // XCUITest (its text is the label), the text in UiAutomator2.
+    const path =
+      e.kind !== "native"
+        ? `/element/${webId}/property/value`
+        : e.platform === "ios"
+          ? `/element/${webId}/attribute/value`
+          : `/element/${webId}/text`;
+    const current = async () =>
+      String((await hub.request("GET", hub.s(id, path)).catch(() => "")) ?? "");
+    let left = await current();
+    if (!left) return;
+    const backspaces = "\uE003".repeat(Math.min(left.length + 2, 200));
+    await hub.request("POST", hub.s(id, `/element/${webId}/value`), {
+      text: backspaces,
+      value: [...backspaces],
+    });
+    left = await current();
+    if (left)
+      throw new Error(`Could not clear the field; it still contains "${left.slice(0, 40)}".`);
+  }
+
+  tools.typeText = {
+    name: "typeText",
+    description:
+      "Type text into a field: an elementId, a locator (using + value), or, with neither, the field that has focus. Set clear to replace what is there; submit to press Enter afterwards.",
+    schema: {
+      sessionId: handleArg,
+      text: z.string(),
+      elementId: z.string().optional(),
+      ...locatorArgs,
+      clear: z.boolean().optional(),
+      submit: z.boolean().optional(),
+    },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      let webId: string | undefined;
+      if (args.elementId || (args.using && args.value)) {
+        const t = await resolveTarget(e, hub, id, args, true);
+        webId = t.webId;
+        if (!webId && t.x !== undefined) {
+          await pointer(hub, id, e.kind, [
+            { type: "pointerMove", duration: 0, x: t.x, y: t.y, origin: "viewport" },
+            { type: "pointerDown", button: 0 },
+            { type: "pause", duration: 80 },
+            { type: "pointerUp", button: 0 },
+          ]);
+        }
+      }
+      if (!webId) {
+        webId =
+          elementId(await hub.request("GET", hub.s(id, "/element/active")).catch(() => null)) ??
+          undefined;
+      }
+      const value = String(args.text) + (args.submit ? "" : "");
+      if (webId) {
+        if (args.clear) await clearField(e, hub, id, webId);
+        await hub.request("POST", hub.s(id, `/element/${webId}/value`), {
+          text: value,
+          value: [...value],
+        });
+      } else {
+        const keys = [...value].flatMap((c) => [
+          { type: "keyDown", value: c },
+          { type: "keyUp", value: c },
+        ]);
+        await hub.request("POST", hub.s(id, "/actions"), {
+          actions: [{ type: "key", id: "keyboard", actions: keys }],
+        });
+      }
+      return text(`Typed ${JSON.stringify(args.text)}${args.submit ? " and pressed Enter" : ""}.`);
+    },
+  };
+
+  tools.swipe = {
+    name: "swipe",
+    description:
+      "Swipe or scroll. direction is the way the finger moves: 'up' scrolls the content down. Or give fromX/fromY/toX/toY in the last screenshot's pixels.",
+    schema: {
+      sessionId: handleArg,
+      direction: z.enum(["up", "down", "left", "right"]).optional(),
+      fromX: z.number().optional(),
+      fromY: z.number().optional(),
+      toX: z.number().optional(),
+      toY: z.number().optional(),
+    },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      if (e.kind !== "native" && args.direction) {
+        const dy = args.direction === "up" ? 1 : args.direction === "down" ? -1 : 0;
+        const dx = args.direction === "left" ? 1 : args.direction === "right" ? -1 : 0;
+        await hub.request("POST", hub.s(id, "/execute/sync"), {
+          script:
+            "window.scrollBy(arguments[0] * innerWidth * 0.7, arguments[1] * innerHeight * 0.7)",
+          args: [dx, dy],
+        });
+        return text(`Scrolled (finger ${args.direction}).`);
+      }
+      let from: [number, number], to: [number, number];
+      if (args.direction) {
+        const rect = await hub.request("GET", hub.s(id, "/window/rect"));
+        const w = Number(rect.width),
+          h = Number(rect.height);
+        const cx = Math.round(w / 2),
+          cy = Math.round(h / 2);
+        const dy = Math.round(h * 0.3),
+          dx = Math.round(w * 0.35);
+        const map: Record<string, [[number, number], [number, number]]> = {
+          up: [
+            [cx, cy + dy],
+            [cx, cy - dy],
+          ],
+          down: [
+            [cx, cy - dy],
+            [cx, cy + dy],
+          ],
+          left: [
+            [cx + dx, cy],
+            [cx - dx, cy],
+          ],
+          right: [
+            [cx - dx, cy],
+            [cx + dx, cy],
+          ],
+        };
+        [from, to] = map[args.direction];
+      } else if ([args.fromX, args.fromY, args.toX, args.toY].every((v) => typeof v === "number")) {
+        if (!e.shotScale)
+          return fail(
+            "Take a screenshot with getSessionScreenshot first; coordinates are in its pixels."
+          );
+        const s = e.shotScale;
+        from = [Math.round(args.fromX * s), Math.round(args.fromY * s)];
+        to = [Math.round(args.toX * s), Math.round(args.toY * s)];
+      } else {
+        return fail("Give a direction, or fromX, fromY, toX and toY.");
+      }
+      await pointer(hub, id, e.kind, [
+        { type: "pointerMove", duration: 0, x: from[0], y: from[1], origin: "viewport" },
+        { type: "pointerDown", button: 0 },
+        { type: "pause", duration: 100 },
+        { type: "pointerMove", duration: 400, x: to[0], y: to[1], origin: "viewport" },
+        { type: "pointerUp", button: 0 },
+      ]);
+      return text(`Swiped ${args.direction ?? "as given"}.`);
+    },
+  };
+
+  tools.pressButton = {
+    name: "pressButton",
+    description:
+      "Press a device or browser button: home, back, enter, or rotate to landscape/portrait. home and the rotations are for Android and iOS sessions.",
+    schema: {
+      sessionId: handleArg,
+      button: z.enum(["home", "back", "enter", "landscape", "portrait"]),
+    },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      const b = args.button;
+      if (b === "landscape" || b === "portrait") {
+        if (e.platform === "desktop") return fail("Desktop browsers cannot rotate.");
+        await hub.request("POST", hub.s(id, "/orientation"), { orientation: b.toUpperCase() });
+      } else if (b === "back" && e.kind !== "native") {
+        await hub.request("POST", hub.s(id, "/back"));
+      } else if (b === "enter" && e.platform === "desktop") {
+        await hub.request("POST", hub.s(id, "/actions"), {
+          actions: [
+            {
+              type: "key",
+              id: "keyboard",
+              actions: [
+                { type: "keyDown", value: "" },
+                { type: "keyUp", value: "" },
+              ],
+            },
+          ],
+        });
+      } else if (e.platform === "android") {
+        const code = { home: 3, back: 4, enter: 66 }[b as "home" | "back" | "enter"];
+        await hub.request("POST", hub.s(id, "/appium/device/press_keycode"), { keycode: code });
+      } else if (e.platform === "ios") {
+        if (b === "back") return fail("iOS has no back button; tap the app's own back control.");
+        if (b === "home") {
+          await hub.request("POST", hub.s(id, "/execute/sync"), {
+            script: "mobile: pressButton",
+            args: [{ name: "home" }],
+          });
+        } else {
+          const active = elementId(
+            await hub.request("GET", hub.s(id, "/element/active")).catch(() => null)
+          );
+          if (!active) return fail("No field has focus to press Enter in.");
+          await hub.request("POST", hub.s(id, `/element/${active}/value`), {
+            text: "\n",
+            value: ["\n"],
+          });
+        }
+      } else {
+        return fail(`${b} is not available on desktop browsers.`);
+      }
+      return text(`Pressed ${b}.`);
+    },
+  };
+
+  tools.openUrl = {
+    name: "openUrl",
+    description: "Open a URL in the session's browser, or a deep link in a native app session.",
+    schema: { sessionId: handleArg, url: z.string() },
+    handler: async (args: any) => {
+      const { hub, id } = await ready(args.sessionId);
+      if (!/^[a-z][\w+.-]*:\/\//i.test(String(args.url)))
+        return fail("Give a full URL, e.g. https://example.com.");
+      await hub.request("POST", hub.s(id, "/url"), { url: String(args.url) }, 55_000);
+      return text(`Opened ${args.url}.`);
+    },
+  };
+
+  tools.executeScript = {
+    name: "executeScript",
+    description:
+      "Run JavaScript in the page of a browser session (WebDriver executeScript) and return its result, e.g. 'return document.title'. Not available in native app sessions.",
+    schema: {
+      sessionId: handleArg,
+      script: z.string(),
+      args: z.array(z.any()).optional(),
+    },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      if (e.kind === "native") return fail("executeScript only works in browser sessions.");
+      if (/^\s*mobile\s*:/i.test(String(args.script)))
+        return fail("Appium mobile: commands are not available here.");
+      const result = await hub.request("POST", hub.s(id, "/execute/sync"), {
+        script: String(args.script),
+        args: Array.isArray(args.args) ? args.args : [],
+      });
+      const out = JSON.stringify(result ?? null);
+      return text(out.length > 20_000 ? `${out.slice(0, 20_000)}… (truncated)` : out);
+    },
+  };
+
+  tools.stopSession = {
+    name: "stopSession",
+    description:
+      "End a session started with startSession. Returns the link to its test page with the video and logs.",
+    schema: { sessionId: handleArg },
+    handler: async (args: any) => {
+      const p = need();
+      const e = registry.get(args.sessionId, p.sub);
+      if (!e) return fail("Unknown sessionId.");
+      if (e.state === "starting" && e.pending) await e.pending.catch(() => null);
+      if (e.hubSessionId && e.state === "ready") {
+        try {
+          await registry
+            .client(e.auth)
+            .request("DELETE", `/session/${encodeURIComponent(e.hubSessionId)}`);
+        } catch {
+          // Already gone on the hub (idle timeout): still mark it stopped.
+        }
+      }
+      e.state = "stopped";
+      return text(
+        e.hubSessionId
+          ? `Session stopped. Video and logs: ${testUrl(e.hubSessionId)}`
+          : "Session stopped."
+      );
+    },
+  };
+
+  // Turn hub errors into tool errors the model can act on.
+  for (const t of Object.values(tools)) {
+    const inner = t.handler;
+    t.handler = async (args: any) => {
+      try {
+        return await inner(args);
+      } catch (err) {
+        if (isEndedSession(err) && principal) {
+          const e = registry.get(args?.sessionId, principal.sub);
+          if (e) e.state = "stopped";
+          return fail(
+            "This session has ended: TestingBot closes a session after 5 idle minutes or 30 minutes in total. Start a new one with startSession."
+          );
+        }
+        return fail(hubMessage(err));
+      }
+    };
+  }
+  return tools;
+}
