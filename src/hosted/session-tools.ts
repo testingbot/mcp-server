@@ -27,6 +27,7 @@ export type SessionKind = "desktop" | "mobile-browser" | "native";
 export interface Principal {
   sub: string;
   auth: HubAuth;
+  client?: string; // OAuth client id, for usage numbers
 }
 
 interface ElementTarget {
@@ -73,6 +74,17 @@ export interface SessionToolsOptions {
   startWaitMs?: number; // how long startSession blocks before returning "starting"
   sessionStartTimeoutMs?: number;
   store?: SessionStore; // shared handles (Redis); in memory when absent
+  // Called once per start when it resolves (usage numbers).
+  onStart?: (ev: {
+    owner: string;
+    client: string;
+    handle: string;
+    kind: SessionKind;
+    platform: "android" | "ios" | "desktop";
+    real: boolean;
+    readyMs: number | null;
+    ok: boolean;
+  }) => void;
   maxSessionsPerUser?: number;
   screenshotMaxSide?: number;
   now?: () => number;
@@ -103,8 +115,8 @@ export class SessionRegistry {
   // This process's view. With a store, the store is the truth and these are
   // refreshed from it; the start promise and the starting token stay local.
   private entries = new Map<string, Entry>();
-  readonly opts: Required<Omit<SessionToolsOptions, "hubUrl" | "fetchImpl" | "store">> &
-    Pick<SessionToolsOptions, "hubUrl" | "fetchImpl" | "store">;
+  readonly opts: Required<Omit<SessionToolsOptions, "hubUrl" | "fetchImpl" | "store" | "onStart">> &
+    Pick<SessionToolsOptions, "hubUrl" | "fetchImpl" | "store" | "onStart">;
 
   constructor(opts: SessionToolsOptions = {}) {
     this.opts = {
@@ -887,6 +899,20 @@ export function addSessionTools(
           }
         } finally {
           e.lastUsed = registry.opts.now();
+          try {
+            registry.opts.onStart?.({
+              owner: e.owner,
+              client: p.client ?? "",
+              handle: e.handle,
+              kind: e.kind,
+              platform: e.platform,
+              real: e.platform !== "desktop" && args.realDevice !== false,
+              readyMs: e.state === "ready" ? e.lastUsed - e.startedAt : null,
+              ok: e.state === "ready" && !e.error,
+            });
+          } catch {
+            /* statistics never break a session */
+          }
           await registry.save(e).catch((err) => {
             logger.warn(`session store: saving a started session failed: ${err?.message ?? err}`);
           });

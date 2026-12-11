@@ -6,6 +6,8 @@ import { createBearerApi } from "./bearer-api.js";
 import { createHostedMcpServer } from "./hosted-server.js";
 import { Principal, SessionRegistry } from "./session-tools.js";
 import { Introspector, TokenInfo, tokenDigest } from "./introspection.js";
+import { TokenExchangeError, type TokenExchanger } from "./token-exchange.js";
+import { sessionHash, type UsageReporter } from "./usage-reporter.js";
 import { RateLimiter } from "./rate-limit.js";
 import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy.js";
 
@@ -49,6 +51,10 @@ export interface HostedAppOptions {
   // credentials instead of the caller's bearer, for a hub that does not accept
   // OAuth tokens yet. Refused unless the resource URL is on localhost.
   devHubBasicAuth?: string;
+  // RFC 8693: use a short-lived API token upstream instead of the client's.
+  tokenExchanger?: Pick<TokenExchanger, "exchange">;
+  // Usage numbers (no arguments) for the admin page.
+  usage?: Pick<UsageReporter, "record">;
 }
 
 const SCOPE_RANK: Record<HostedScope, number> = { public: 0, "mcp:read": 1, "mcp:write": 2 };
@@ -239,6 +245,29 @@ export function createHostedApp(opts: HostedAppOptions) {
       }
     }
 
+    // The client's token is for this server only. Calls that reach the API or
+    // hub use a token exchanged for them (when the exchange is on).
+    let upstream = token;
+    const callsTools = (Array.isArray(req.body) ? req.body : [req.body]).some(
+      (m: JsonRpcMessage) => m?.method === "tools/call"
+    );
+    if (info && token && opts.tokenExchanger && callsTools && !devHubAuth) {
+      try {
+        upstream = await opts.tokenExchanger.exchange(token);
+      } catch (error: any) {
+        if (error instanceof TokenExchangeError && error.status === 401) {
+          unauthorized(res, "invalid_token", "The access token is invalid or expired.");
+          return;
+        }
+        logger.error(
+          { requestId, error: error?.message ?? String(error) },
+          "token exchange failed"
+        );
+        res.status(503).json(rpcError(req.body, -32603, "Authorization server unavailable"));
+        return;
+      }
+    }
+
     const tokenPrefix = token ? tokenDigest(token).slice(0, 12) : null;
     if (info && needed !== "public") {
       const bucket = `${info.sub}:${info.client_id}`;
@@ -249,12 +278,13 @@ export function createHostedApp(opts: HostedAppOptions) {
       }
     }
 
-    const api = apiFactory(info ? token : null, opts.apiBase);
+    const api = apiFactory(info ? upstream : null, opts.apiBase);
     const principal: Principal | null =
-      info?.sub && token
+      info?.sub && upstream
         ? {
             sub: String(info.sub),
-            auth: devHubAuth ? { basic: devHubAuth } : { bearer: token },
+            auth: devHubAuth ? { basic: devHubAuth } : { bearer: upstream },
+            client: String(info.client_id ?? ""),
           }
         : null;
     const server = createHostedMcpServer({
@@ -262,14 +292,23 @@ export function createHostedApp(opts: HostedAppOptions) {
       config: {
         "testingbot-key": "",
         "testingbot-secret": "",
-        "testingbot-bearer": info ? (token ?? undefined) : undefined,
+        "testingbot-bearer": info ? (upstream ?? undefined) : undefined,
         "api-base": opts.apiBase,
       },
       policies,
       principal,
       registry: opts.sessionRegistry,
       timeoutMs: opts.toolTimeoutMs,
-      onToolCall: (tool, ms, isError) =>
+      onToolCall: (tool, ms, isError, args) => {
+        if (info?.sub)
+          opts.usage?.record({
+            user_id: Number(info.sub),
+            client: String(info.client_id ?? ""),
+            tool,
+            ok: !isError,
+            ms,
+            session: tool === "startSession" ? undefined : sessionHash(args?.sessionId),
+          });
         logger.info(
           {
             requestId,
@@ -281,7 +320,8 @@ export function createHostedApp(opts: HostedAppOptions) {
             client: info?.client_id,
           },
           "tool call"
-        ),
+        );
+      },
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

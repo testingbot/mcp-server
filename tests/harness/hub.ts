@@ -354,7 +354,9 @@ export async function startHub(opts: { chromedriverUrl?: string } = {}) {
       if (req.method === "DELETE" && rest === "") {
         deleted.push(id);
         faults.ended.add(id);
-        if (native.delete(id)) return send(res, 200, null);
+        // The app stays readable for tests and eval scorers; `ended` refuses
+        // further commands on the session.
+        if (native.has(id)) return send(res, 200, null);
         browser.delete(id);
         await proxy("DELETE", path, undefined);
         return send(res, 200, null);
