@@ -2,11 +2,11 @@
 
 Three tiers, cheapest first.
 
-| Tier | Command | What runs | Time |
-|---|---|---|---|
-| Unit | `npm test` | Each module on its own, with fake `fetch` | ~5 s |
-| End to end | `npm run test:e2e` | The real hosted server over HTTP against fakes and a real Chrome (below) | ~10 s |
-| Live | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
+| Tier       | Command                                            | What runs                                                                    | Time     |
+| ---------- | -------------------------------------------------- | ---------------------------------------------------------------------------- | -------- |
+| Unit       | `npm test`                                         | Each module on its own, with fake `fetch`                                    | ~5 s     |
+| End to end | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below)     | ~10 s    |
+| Live       | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
 
 ## End-to-end harness (`tests/harness`, `tests/e2e`)
 
@@ -48,4 +48,6 @@ Runs the matrix from the PR against real devices:
 
 It authenticates with the dev-only `key:secret` path, which is refused unless the resource URL is on localhost, until the hub accepts OAuth bearers in production.
 
-Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.
+Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS`, `TB_LIVE_IOS_APP_DEVICE` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.
+
+Most real iPhone models are a single phone, which needs about 10 minutes of cleanup after each session. A request for a model whose phone is busy or resetting waits in the hub's queue and times out after 330 s. So the Safari and app cases use different models by default, and back-to-back runs on the same model will fail.

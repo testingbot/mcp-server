@@ -91,7 +91,8 @@ describe("Android native app", () => {
         value: "//android.widget.EditText",
       })
     );
-    expect(found).toMatch(/2 found/);
+    // The two number fields and the PIN field (whose value never shows).
+    expect(found).toMatch(/3 found/);
 
     await call("pressButton", { sessionId: sid, button: "home" });
     await call("pressButton", { sessionId: sid, button: "back" });

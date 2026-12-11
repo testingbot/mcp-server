@@ -32,7 +32,14 @@ interface ElementTarget {
   x?: number; // centre, in pointer (viewport / window) units
   y?: number;
   label: string;
+  // Native apps: how to find the element again (resource id or accessibility
+  // id), and its class, so a tap on an old id never hits whatever moved there.
+  locator?: { using: string; value: string };
+  cls?: string;
 }
+
+export const STALE_ELEMENT =
+  "The screen changed since that element id was listed (it is gone or moved). Call getSessionElements again and use the new id.";
 
 interface Entry {
   handle: string;
@@ -334,7 +341,15 @@ for (const el of document.querySelectorAll(sel)) {
   n += 1;
   el.setAttribute('data-tbmcp', String(n));
   const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
-  out.push({ n, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || el.getAttribute('role') || '', label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
+  const t = (el.getAttribute('type') || '').toLowerCase();
+  const isField = /^(input|textarea|select)$/i.test(el.tagName);
+  const flags = [];
+  if (el.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
+  if (el.checked || el.getAttribute('aria-checked') === 'true') flags.push('checked');
+  if (el.getAttribute('aria-expanded') === 'true') flags.push('expanded');
+  let value = null;
+  if (isField && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'button') value = t === 'password' ? (el.value ? '(hidden)' : '') : String(el.value || '').slice(0, 60);
+  out.push({ n, tag: el.tagName.toLowerCase(), type: t || el.getAttribute('role') || '', label: t === 'password' ? (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || 'password') : label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), st: flags, value });
   if (out.length >= max) break;
 }
 return { elements: out, title: document.title, url: location.href, vw: innerWidth, vh: innerHeight };
@@ -365,6 +380,9 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
     w: number;
     h: number;
     tappable: boolean;
+    input: boolean;
+    secure: boolean;
+    locator?: { using: string; value: string };
   }[] = [];
   for (const m of xml.matchAll(/<([\w.]+)\s([^>]*?)\/?>/g)) {
     const cls = m[1];
@@ -401,14 +419,27 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
       if (/^(Window|Application|Other)$/.test(t)) continue;
     }
     if (!(w > 1 && h > 1)) continue;
+    const input = INPUT_TAG.test(cls) || INPUT_TAG.test(a.type ?? "");
+    const secure =
+      platform === "android" ? a.password === "true" : /SecureTextField$/.test(a.type || cls);
+    let locator: { using: string; value: string } | undefined;
+    if (platform === "android") {
+      if (a["resource-id"]) locator = { using: "id", value: a["resource-id"] };
+      else if (a["content-desc"]) locator = { using: "accessibility id", value: a["content-desc"] };
+    } else if (a.name) {
+      locator = { using: "accessibility id", value: a.name };
+    }
     out.push({
       cls: cls.replace(/^android\.widget\.|^XCUIElementType/, ""),
-      label: label.slice(0, 80),
+      label: secure ? "(password field)" : label.slice(0, 80),
       x,
       y,
       w,
       h,
       tappable,
+      input,
+      secure,
+      locator,
     });
   }
   return out;
@@ -493,6 +524,7 @@ export function addSessionTools(
       }
       if (t.webId === undefined && t.x === undefined)
         throw new Error("That element has no position.");
+      if (e.kind === "native") return refindNative(hub, id, e, t);
       return t;
     }
     if (args.using && args.value) {
@@ -546,6 +578,49 @@ export function addSessionTools(
     throw new Error(
       "Give an elementId, a locator (using + value), or x and y from the last screenshot."
     );
+  }
+
+  // A native element id is a promise about the screen at listing time. Find
+  // the element again: by its locator when it has one (closest match to where
+  // it was), else by class, label and position in the current page source.
+  async function refindNative(
+    hub: HubClient,
+    id: string,
+    e: Entry,
+    t: ElementTarget
+  ): Promise<ElementTarget> {
+    // Taps on native elements stay coordinate taps (XCUITest wrappers share
+    // the field's accessibility id); only the position is refreshed.
+    if (t.locator) {
+      const found = ((await hub.request("POST", hub.s(id, "/elements"), t.locator)) ?? []) as any[];
+      const ids = found
+        .map(elementId)
+        .filter((x): x is string => Boolean(x))
+        .slice(0, 5);
+      let best: { x: number; y: number; d: number } | undefined;
+      for (const candidate of ids) {
+        const r = await hub
+          .request("GET", hub.s(id, `/element/${candidate}/rect`))
+          .catch(() => null);
+        if (!r || !(r.width > 0) || !(r.height > 0)) continue;
+        const x = Math.round(r.x + r.width / 2);
+        const y = Math.round(r.y + r.height / 2);
+        const d = Math.hypot(x - (t.x ?? 0), y - (t.y ?? 0));
+        if (!best || d < best.d) best = { x, y, d };
+      }
+      if (!best) throw new Error(STALE_ELEMENT);
+      return { ...t, x: best.x, y: best.y };
+    }
+    const xml = String(await hub.request("GET", hub.s(id, "/source")));
+    const still = nativeElements(xml, e.platform as "android" | "ios").some(
+      (el) =>
+        el.cls === t.cls &&
+        (el.label || el.cls) === t.label &&
+        Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
+        Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
+    );
+    if (!still) throw new Error(STALE_ELEMENT);
+    return t;
   }
 
   async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
@@ -676,6 +751,13 @@ export function addSessionTools(
           } else {
             e.state = "failed";
             e.error = hubMessage(err);
+            // The hub queues a request until a matching device is free; a
+            // timeout almost always means every device of that model was in
+            // use or still being cleaned (real devices take ~10 minutes).
+            if (err instanceof HubError && err.status === 504) {
+              e.error +=
+                " No matching device became free in that time: every one was in use or still being reset after an earlier session (real devices need about 10 minutes). Try another model or OS version (getDevices lists them), an emulator/simulator, or try again later.";
+            }
           }
         } finally {
           e.lastUsed = registry.opts.now();
@@ -751,8 +833,14 @@ export function addSessionTools(
   tools.getSessionElements = {
     name: "getSessionElements",
     description:
-      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText. Ids are only valid until the next getSessionElements or findElements call.",
-    schema: { sessionId: handleArg },
+      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements or findElements call; using one after the screen changed is refused rather than tapping the wrong thing.",
+    schema: {
+      sessionId: handleArg,
+      query: z
+        .string()
+        .optional()
+        .describe("Only list elements whose text, tag or type contains this (case-insensitive)."),
+    },
     handler: async (args: any) => {
       const { e, hub, id } = await ready(args.sessionId);
       e.elements.clear();
@@ -766,9 +854,12 @@ export function addSessionTools(
             x: Math.round(el.x + el.w / 2),
             y: Math.round(el.y + el.h / 2),
             label: el.label || el.cls,
+            locator: el.locator,
+            cls: el.cls,
           });
+          const state = el.secure ? " (password field)" : el.input ? ` value "${el.label}"` : "";
           lines.push(
-            `${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${el.label || "(no label)"}`
+            `${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${el.secure ? "(password field)" : el.label || "(no label)"}${el.input && !el.secure ? state : ""}`
           );
         });
       } else {
@@ -791,14 +882,27 @@ export function addSessionTools(
             y: el.y,
             label: el.label || el.tag,
           });
+          const st = [
+            ...(Array.isArray(el.st) ? el.st : []),
+            ...(typeof el.value === "string" && el.value !== "" ? [`value "${el.value}"`] : []),
+          ];
           lines.push(
-            `${key} ${el.tag}${el.type ? `[${el.type}]` : ""}: ${el.label || "(no label)"}`
+            `${key} ${el.tag}${el.type ? `[${el.type}]` : ""}: ${el.label || "(no label)"}${st.length ? ` (${st.join(", ")})` : ""}`
           );
         }
       }
       if (lines.length === 0 || (e.kind !== "native" && lines.length === 1))
         lines.push("No visible elements found; use a screenshot and x/y.");
-      return text(fenceUntrusted(lines.join("\n"), e.kind === "native" ? "app" : "page"));
+      let shown = lines;
+      if (args.query) {
+        const q = String(args.query).toLowerCase();
+        const head = e.kind === "native" ? [] : lines.slice(0, 1);
+        const body = (e.kind === "native" ? lines : lines.slice(1)).filter((l) =>
+          l.toLowerCase().includes(q)
+        );
+        shown = [...head, ...(body.length ? body : [`No element matches "${args.query}".`])];
+      }
+      return text(fenceUntrusted(shown.join("\n"), e.kind === "native" ? "app" : "page"));
     },
   };
 
@@ -1173,6 +1277,12 @@ export function addSessionTools(
       try {
         return await inner(args);
       } catch (err) {
+        if (
+          err instanceof HubError &&
+          (err.error === "stale element reference" || /stale element/i.test(err.message))
+        ) {
+          return fail(STALE_ELEMENT);
+        }
         if (isEndedSession(err) && principal) {
           const e = registry.get(args?.sessionId, principal.sub);
           if (e) e.state = "stopped";

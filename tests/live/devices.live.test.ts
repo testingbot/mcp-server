@@ -6,7 +6,9 @@
 // Auth is the dev-only key:secret path (refused unless the resource URL is on
 // localhost), because OAuth bearers need the hub change deployed. Devices can
 // be overridden: TB_LIVE_ANDROID, TB_LIVE_ANDROID_APP_DEVICE, TB_LIVE_IOS,
-// TB_LIVE_IOS_VERSION. Only cases named in TB_LIVE_ONLY run when it is set
+// TB_LIVE_IOS_APP_DEVICE, TB_LIVE_IOS_VERSION. Most real iPhone models are a
+// single phone that needs ~10 minutes of cleanup after a session (TB-1479),
+// so the Safari and app cases use different models by default. Only cases named in TB_LIVE_ONLY run when it is set
 // (comma list of: desktop, android-browser, android-app, ios-browser, ios-app).
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -169,7 +171,7 @@ describe.skipIf(!live)("live: real hub and devices", () => {
     async () => {
       const sid = await startReady({
         platform: "iOS",
-        deviceName: process.env.TB_LIVE_IOS ?? "iPhone 17 Pro",
+        deviceName: process.env.TB_LIVE_IOS_APP_DEVICE ?? "iPhone 16 Pro",
         platformVersion: process.env.TB_LIVE_IOS_VERSION,
         app: "https://testingbot.com/appium/sample.ipa",
       });
