@@ -1,9 +1,19 @@
 import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import { getPrompt, listPrompts } from "./prompts.js";
+import { RESOURCE_TEMPLATES, STATIC_RESOURCES, readResource } from "./resources.js";
 import { TestingBotConfig } from "./lib/types.js";
 import logger from "./lib/logger.js";
-import { toolInputSchema } from "./lib/tool-schema.js";
+import { TOOL_ANNOTATIONS } from "./lib/tool-annotations.js";
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -21,11 +31,20 @@ import addCdpTools from "./tools/cdp.js";
 import addTunnelTools from "./tools/tunnels.js";
 import { tunnelManager } from "./lib/tunnel-manager.js";
 import addLogTools from "./tools/logs.js";
+import addVisualTools from "./tools/visual.js";
+import addAccessibilityTools from "./tools/accessibility.js";
+import addAiAnalysisTools from "./tools/ai-analysis.js";
 import addProjectTools from "./tools/project.js";
 import addMaestroTools from "./tools/maestro.js";
 import addAppAutomateTools from "./tools/app-automate.js";
 import addAuthTools from "./tools/auth.js";
-import { addAutomationTools, type AutomationHandle } from "@testingbot/automation-mcp";
+import {
+  addAutomationTools,
+  invalidArgsResult,
+  parseToolArgs,
+  toolInputSchema,
+  type AutomationHandle,
+} from "@testingbot/automation-mcp";
 
 export class TestingBotMcpServer {
   public server: McpServer;
@@ -49,7 +68,15 @@ export class TestingBotMcpServer {
           // listChanged lets us notify clients when tb_login re-registers
           // credential-dependent (automation) tools after a successful login.
           tools: { listChanged: true },
+          // Task recipes ("why did my test fail", "summarise a build", "find
+          // flaky tests") and read-only test/build/log data (src/prompts.ts,
+          // src/resources.ts).
+          prompts: {},
+          resources: {},
         },
+        instructions: TestingBotMcpServer.instructions(
+          Boolean(config["testingbot-key"] && config["testingbot-secret"])
+        ),
       }
     );
 
@@ -72,6 +99,37 @@ export class TestingBotMcpServer {
 
       return this.handleToolCall(toolName, toolArgs);
     });
+
+    this.server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+      prompts: listPrompts(),
+    }));
+
+    this.server.setRequestHandler(GetPromptRequestSchema, async (request) =>
+      getPrompt(request.params.name, (request.params.arguments ?? {}) as Record<string, string>)
+    );
+
+    this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+      resources: STATIC_RESOURCES,
+    }));
+
+    this.server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({
+      resourceTemplates: RESOURCE_TEMPLATES,
+    }));
+
+    this.server.setRequestHandler(ReadResourceRequestSchema, async (request) =>
+      this.handleResourceRead(request.params.uri)
+    );
+  }
+
+  // Same degraded-mode rule as tools: without credentials, say how to log in.
+  public async handleResourceRead(uri: string) {
+    if (!this.hasCredentials()) {
+      throw new Error(
+        "No TestingBot credentials configured. Run the tb_login tool to authenticate, or set TESTINGBOT_KEY and TESTINGBOT_SECRET."
+      );
+    }
+    logger.info({ uri }, "Resource read");
+    return readResource(this.testingBotApi, uri);
   }
 
   // The tools/list payload. Proxied tools (e.g. appium-mcp) pre-stash a raw
@@ -79,12 +137,25 @@ export class TestingBotMcpServer {
   // types, which must be converted: putting the Zod objects straight into
   // `properties` published their internals (`_def`, `~standard`) instead of
   // JSON Schema, so clients could neither validate nor prompt for arguments.
-  public listTools(): Array<{ name: string; description: string; inputSchema: any }> {
-    return Object.values(this.tools).map((tool: any) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.inputSchema ?? toolInputSchema(tool.schema),
-    }));
+  public listTools(): Array<{
+    name: string;
+    description: string;
+    inputSchema: any;
+    annotations?: unknown;
+  }> {
+    // Hidden tools are deprecated aliases: still callable, no longer listed.
+    return Object.values(this.tools)
+      .filter((tool: any) => !tool.hidden)
+      .map((tool: any) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema ?? toolInputSchema(tool.schema),
+        // Automation tools (tb_*, appium) carry their own; local ones come from
+        // TOOL_ANNOTATIONS.
+        ...((tool.annotations ?? TOOL_ANNOTATIONS[tool.name])
+          ? { annotations: tool.annotations ?? TOOL_ANNOTATIONS[tool.name] }
+          : {}),
+      }));
   }
 
   // Dispatch a single tool call, applying the degraded-mode credential gate.
@@ -111,7 +182,29 @@ export class TestingBotMcpServer {
       };
     }
 
-    return tool.handler(toolArgs);
+    // Proxied tools (appium-mcp) carry a raw JSON Schema and check their own
+    // arguments. Local tools are parsed against their Zod shape, so a missing
+    // or wrong argument comes back as a clear message instead of a crash
+    // inside the handler, and handlers get defaults and coercions applied.
+    if (tool.inputSchema) return tool.handler(toolArgs);
+    const parsed = parseToolArgs(tool.schema, toolArgs);
+    if (!parsed.success) return invalidArgsResult(toolName, parsed.message);
+    return tool.handler(parsed.data);
+  }
+
+  // Sent to the client on initialize. When the server starts without
+  // credentials, tell the agent to sign in first instead of letting it learn
+  // that from a failed tool call.
+  static instructions(hasCredentials: boolean): string {
+    const lines = [
+      "TestingBot is a cloud of real browsers and real iOS/Android devices. Use these tools to run and inspect tests (Selenium, Appium, Playwright, Maestro, Espresso, XCUITest), drive a remote browser or device step by step, take cross-browser screenshots, open a tunnel to localhost and analyse failed tests and builds.",
+    ];
+    if (!hasCredentials) {
+      lines.push(
+        "No TestingBot credentials are configured yet. Before using any other tool, call tb_login: it opens a TestingBot sign-in page in the user's browser and saves the credentials once they approve. Never ask the user to paste their API key or secret into the chat."
+      );
+    }
+    return lines.join("\n\n");
   }
 
   private hasCredentials(): boolean {
@@ -171,6 +264,9 @@ export class TestingBotMcpServer {
       addCdpTools,
       addTunnelTools,
       addLogTools,
+      addVisualTools,
+      addAccessibilityTools,
+      addAiAnalysisTools,
       addProjectTools,
       addMaestroTools,
       addAppAutomateTools,
@@ -213,7 +309,7 @@ export class TestingBotMcpServer {
   }
 
   // Validates the runtime environment and credentials before accepting MCP
-  // traffic. Throws on any blocking issue so the entry point can exit with a
+  // traffic. Throws on a blocking issue (an unsupported Node version) so the entry point can exit with a
   // clear error instead of letting the first tool call fail mysteriously.
   public async preflight(): Promise<void> {
     // Must match `engines.node` in package.json, and the floor enforced by
@@ -240,9 +336,14 @@ export class TestingBotMcpServer {
       await this.testingBotApi.getUserInfo();
       logger.info("Credentials verified against TestingBot API");
     } catch (error) {
+      // Start anyway. Exiting here makes the client show the server as failed,
+      // with the reason buried in a log, and leaves no tool list to inspect
+      // (directories such as the Docker MCP Catalog start servers with
+      // placeholder credentials to list their tools). Tool calls report the
+      // API error, and tb_login can replace the credentials.
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `TestingBot credential check failed: ${message}. Verify TESTINGBOT_KEY / TESTINGBOT_SECRET in the MCP client config.`
+      logger.warn(
+        `TestingBot credential check failed: ${message}. Starting anyway; tool calls will fail until the credentials are fixed. Verify TESTINGBOT_KEY / TESTINGBOT_SECRET in the MCP client config, or run tb_login.`
       );
     }
   }
@@ -283,5 +384,6 @@ export class TestingBotMcpServer {
   }
 }
 
-// Kept here for existing imports; shared with the hosted (HTTP) server.
-export { toolInputSchema } from "./lib/tool-schema.js";
+// Shared with @testingbot/automation-mcp: one Zod → JSON Schema conversion for
+// every tool this server lists, and the same argument checks.
+export { toolInputSchema };

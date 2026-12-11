@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "testingbot": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@testingbot/mcp-server@1.4.4"
+      ],
+      "env": {
+        "TESTINGBOT_KEY": "${TESTINGBOT_KEY}",
+        "TESTINGBOT_SECRET": "${TESTINGBOT_SECRET}"
+      },
+      "variables": [
+        {
+          "name": "TESTINGBOT_KEY",
+          "title": "TestingBot API key",
+          "description": "Optional. Leave empty to sign in through the browser with the tb_login tool instead.",
+          "link": "https://testingbot.com/members/user/security"
+        },
+        {
+          "name": "TESTINGBOT_SECRET",
+          "title": "TestingBot API secret",
+          "description": "Optional. Leave empty to sign in through the browser with the tb_login tool instead.",
+          "link": "https://testingbot.com/members/user/security"
+        }
+      ]
+    }
+  }
+}

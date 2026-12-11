@@ -3,16 +3,40 @@
 [![NPM Version](https://img.shields.io/npm/v/@testingbot/mcp-server)](https://www.npmjs.com/package/@testingbot/mcp-server)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![MCP Badge](https://lobehub.com/badge/mcp/testingbot-mcp-server)](https://lobehub.com/mcp/testingbot-mcp-server)
+[![TestingBot MCP Server MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/testingbot/mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/testingbot/mcp-server)
 
 TestingBot's official Model Context Protocol (MCP) server implementation. This server enables AI assistants to interact with TestingBot's testing infrastructure, allowing you to manage tests, browsers, devices, and more through conversational interfaces.
+
+![Claude Code using the TestingBot MCP server to open Chrome on Windows 11 and read a page](https://github.com/user-attachments/assets/039c1248-4e28-4f8b-b33f-209ea42297b5)
 
 ## ⚡ One-Click Install
 
 [![Install in VS Code](https://img.shields.io/badge/Install-VS_Code-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://testingbot.com/mcp/install?client=vscode) [![Install in Cursor](https://img.shields.io/badge/Install-Cursor-000000?style=for-the-badge&logo=cursor&logoColor=white)](https://testingbot.com/mcp/install?client=cursor)
 
-**Claude Desktop**: download `mcp-server.mcpb` from the [releases page](https://github.com/testingbot/mcp-server/releases) and double-click it. Claude will set up the TestingBot MCP server automatically.
+**Claude Desktop**: download `testingbot-mcp-server-<version>.mcpb` from the [latest release](https://github.com/testingbot/mcp-server/releases/latest) and double-click it. Claude will set up the TestingBot MCP server automatically.
 
-After install, set your credentials from [TestingBot account settings](https://testingbot.com/members/user/security).
+**Claude Code plugin** (the server plus testing skills):
+
+```
+/plugin marketplace add testingbot/mcp-server
+/plugin install testingbot@testingbot
+```
+
+**Cursor plugin** (the server plus the same skills): install **TestingBot** from the [Cursor Marketplace](https://cursor.com/marketplace) once it's listed. Teams can already add this repository as a team marketplace (Dashboard → Plugins → Add Marketplace → Import from Repo).
+
+**Kiro power** (the server plus the same skills): in Kiro, open **Powers → Add Custom Power → Import power from GitHub** and enter `https://github.com/testingbot/mcp-server/tree/main/plugins/testingbot`.
+
+**Gemini CLI extension** (the server plus the same skills):
+
+```
+gemini extensions install https://github.com/testingbot/mcp-server
+```
+
+Gemini CLI doesn't pass your shell's environment variables to extensions, so sign in with `tb_login` (Gemini runs it when needed), which saves the credentials in `~/.testingbot/credentials`.
+
+**Zed**: install the **TestingBot MCP Server** extension from Zed's extensions page once it's listed (the source is in [`zed/`](zed/)). Leave the key fields empty and ask the agent to sign in with `tb_login`.
+
+After install, either enter your key and secret from [TestingBot account settings](https://testingbot.com/members/user/security), or leave them blank and ask Claude to run `tb_login` to sign in from the browser.
 
 ## Features
 
@@ -83,6 +107,11 @@ used by every subsequent tool call — no restart and no JSON editing. This work
 in any MCP client (VS Code, Cursor, Cline, Claude Desktop, …). To use a different
 account, set `TESTINGBOT_PROFILE`; to relocate the file, set
 `TESTINGBOT_CONFIG_DIR`.
+
+If `~/.testingbot` is already a `key:secret` file (written by the TestingBot
+tunnel, `testingbot-api` or older tools), the server uses it as is, and `tb_login`
+updates that file in place, keeping the previous contents in `~/.testingbot.bak`.
+It is never moved or deleted, so those tools keep working.
 
 #### Environment Variables
 
@@ -174,6 +203,49 @@ Add to `.cursor/mcp.json`:
 }
 ```
 
+#### Claude Code
+
+```bash
+claude mcp add testingbot -e TESTINGBOT_KEY=your-api-key -e TESTINGBOT_SECRET=your-api-secret -- npx -y @testingbot/mcp-server
+```
+
+Leave out the two `-e` options to sign in with `tb_login` instead.
+
+#### Cline
+
+Ask Cline to install the server from this repository; it follows
+[`llms-install.md`](llms-install.md). Or add the same `mcpServers` entry as for
+Claude Desktop to Cline's MCP settings.
+
+#### Docker
+
+The repository includes a `Dockerfile` that runs the server over stdio:
+
+```bash
+docker build -t testingbot-mcp https://github.com/testingbot/mcp-server.git
+```
+
+```json
+{
+  "mcpServers": {
+    "testingbot": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "TESTINGBOT_KEY", "-e", "TESTINGBOT_SECRET", "testingbot-mcp"],
+      "env": {
+        "TESTINGBOT_KEY": "your-api-key",
+        "TESTINGBOT_SECRET": "your-api-secret"
+      }
+    }
+  }
+}
+```
+
+In a container, use environment variables for credentials: `tb_login` stores
+them inside the container, so they are lost when it exits. The image has no Java,
+so `startTunnel` doesn't work in it: to test `localhost`, run the npm package
+instead, or start a [TestingBot Tunnel](https://testingbot.com/support/tunnel) on
+your machine and pass its identifier to the tools.
+
 ## 🤖 Let an AI Agent Drive a Remote Browser or Device
 
 This server already includes the automation tools from [`@testingbot/automation-mcp`](https://github.com/testingbot/automation-mcp) — installing this package gives the agent the ability to **actually drive** a remote browser or real mobile device on TestingBot's grid, not just manage resources.
@@ -195,7 +267,7 @@ The agent calls `startTunnel`, which needs **Java 17+**. The tool returns the tu
 | --- | --- |
 | `tb_openBrowser` (agent-driven browser) | `tunnelIdentifier` (**required**: sessions without it go direct). Or set `TESTINGBOT_TUNNEL_IDENTIFIER` |
 | `appium_session_management` (native apps) | `"tb:options": {"tunnel-identifier": "…"}` in the capabilities |
-| `startLiveSession` / `startDesktopLiveSession` / `startMobileLiveSession` | `tunnelId` (the numeric ID) |
+| `startLiveSession` | `tunnelId` (the numeric ID) |
 | `runMaestroTest` | `tunnelIdentifier`. Without it, the account's newest running tunnel is used |
 | `takeScreenshot`, `runAppAutomateTest` (Espresso / XCUITest) | The account's newest running tunnel is used automatically |
 
@@ -224,32 +296,7 @@ Start an interactive live testing session on TestingBot. Returns a link that ope
 > "Start a live testing session on Chrome latest with Windows 11 for https://example.com"
 > "Open https://myapp.com on iPhone 14 with iOS 16 for manual testing"
 
-#### `startDesktopLiveSession`
-Convenience tool to start a desktop browser live testing session.
-
-**Parameters:**
-- `desiredURL`: The URL to open
-- `desiredOS`: Windows, Mac, or Linux
-- `desiredOSVersion`: OS version
-- `desiredBrowser`: chrome, firefox, safari, edge, or ie
-- `desiredBrowserVersion` (optional): Browser version or "latest" (default: latest)
-- `tunnelId` (optional): Numeric ID of a running tunnel, for localhost / private URLs
-
-**Example prompt:**
-> "Start desktop live session on Firefox 120 with Mac Monterey for https://example.com"
-
-#### `startMobileLiveSession`
-Convenience tool to start a mobile device live testing session.
-
-**Parameters:**
-- `desiredURL`: The URL to open
-- `desiredOS`: android or ios
-- `desiredOSVersion`: OS version
-- `desiredDevice`: Device name
-- `tunnelId` (optional): Numeric ID of a running tunnel, for localhost / private URLs
-
-**Example prompt:**
-> "Start mobile live session on Galaxy S23 with Android 13 for https://example.com"
+`startDesktopLiveSession` and `startMobileLiveSession` are deprecated: `startLiveSession` covers both with `platformType`. They still work for now, but are no longer listed and will be removed in a later release.
 
 ### Browser & Device Management
 
@@ -330,6 +377,27 @@ Stop a running test by session ID.
 
 **Example prompt:**
 > "Stop test abc123"
+
+### AI Failure Analysis
+
+Explanations from [TestingBot AI Insights](https://testingbot.com/support/ai/insights): summary, root cause, timeline, log evidence, suggested fixes, a failure category, the likely owner and a confidence score. The account owner must first enable **AI Analysis** in Account Settings, which records consent to sending curated, secret-masked test logs to TestingBot's AI provider; until then both tools say how to turn it on and nothing is sent.
+
+#### `analyzeTestFailure`
+Start (or reuse) an AI failure analysis of a finished test and wait for the result. A current analysis is returned without extra cost.
+
+**Parameters:**
+- `sessionId`: Session ID (or numeric test ID)
+- `force` (optional): Run a fresh analysis even if one exists
+- `waitSeconds` (optional): How long to wait for the result (default 90, 0 returns immediately)
+
+**Example prompt:**
+> "Why did test abc123 fail?"
+
+#### `getAiFailureAnalysis`
+Read an existing analysis. Never starts one.
+
+**Parameters:**
+- `sessionId`: Session ID (or numeric test ID)
 
 ### Build Management
 
@@ -503,6 +571,44 @@ Start a run. Returns immediately with the run ID.
 #### `getAppAutomateRunStatus` / `getAppAutomateRunResults`
 Poll run progress, then fetch per-run outcomes and the JUnit XML report. Each run's Appium session ID is surfaced, so `getTestDetails` / `getFailureLogs` work for logs and video.
 
+### Visual Testing Review
+
+Review [hosted visual tests](https://testingbot.com/support/visual-testing/ci#review-api): find failed runs, see what changed, approve or reject. When the account owner has turned on AI region names, each changed region carries a one-line AI description of the change; reading a run never sends anything to an AI provider.
+
+#### `getVisualTests`
+List hosted visual tests. **Parameters:** `offset`, `limit` (optional)
+
+#### `getVisualRuns`
+List visual runs, newest first. **Parameters:** `testId`, `state` (`failed`, `unreviewed`, `passed`), `offset`, `limit` (all optional)
+
+#### `explainVisualRun`
+What changed in a run: regions with names, AI change descriptions, text and CSS changes, and image links. **Parameters:** `runId`
+
+**Example prompt:**
+> "Which visual tests failed today, and what changed on the pricing page?"
+
+#### `reviewVisualRun`
+Approve or reject a run. **Parameters:** `runId`, `decision` (`approve`/`reject`), `makeBaseline` (optional, with approve)
+
+### Accessibility Testing
+
+Results of scheduled [accessibility scans](https://testingbot.com/support/accessibility), scored like the dashboard: WCAG A/AA violations decide pass/fail; needs-review items and best-practice recommendations do not. Automated checks cover only part of WCAG.
+
+#### `getAccessibilityTests`
+Scheduled accessibility tests with their latest result. **Parameters:** `offset`, `limit` (optional)
+
+#### `getAccessibilityRuns`
+Scans of one test, newest first. **Parameters:** `testId`, `offset`, `limit`
+
+#### `getAccessibilityFindings`
+Failing rules with the elements (selector, HTML, how to fix) and what is new or resolved since the previous scan. **Parameters:** `runId`, `elementsPerRule` (optional, default 5)
+
+**Example prompt:**
+> "What accessibility issues does our checkout page have, and which are new since the last scan?"
+
+#### `runAccessibilityTest`
+Start a scan now. **Parameters:** `testId`
+
 ### Screenshot Testing
 
 #### `takeScreenshot`
@@ -566,11 +672,12 @@ Update user account information.
 ### Team Management
 
 #### `getTeam`
-Get team information including concurrency limits, allowed parallel VMs, and mobile concurrency.
+Get team information including concurrency: parallel sessions allowed, running right now and queued (waiting for a free slot), for VMs and physical devices. Counts are team-wide and match the dashboard.
 
 **Example prompt:**
 > "Show my team information"
 > "What are my team's concurrency limits?"
+> "How many of my tests are running or queued right now?"
 
 #### `getUsersInTeam`
 List all users in your team with their roles and access levels.
@@ -647,6 +754,27 @@ Delete an active TestingBot tunnel by ID. This terminates the tunnel connection.
 
 **Example prompt:**
 > "Delete tunnel 12345"
+
+## Prompts, Resources and Agent Skills
+
+Besides tools, the server offers MCP **prompts**: task recipes your client can show as slash commands:
+
+| Prompt | Arguments | What it does |
+| --- | --- | --- |
+| `why-did-my-test-fail` | `sessionId` | Test status, AI failure analysis when enabled, failing log lines, likely cause and fixes |
+| `summarise-build` | `buildId` | Pass/fail counts, failures grouped by shared cause, what to fix first |
+| `find-flaky-tests` | `timeRange` (optional, default `30d`) | Tests that both passed and failed, and why each is unstable |
+
+and read-only **resources** a client can attach to a conversation:
+
+| URI | Content |
+| --- | --- |
+| `testingbot://tests/{sessionId}` | Test details (JSON) |
+| `testingbot://tests/{sessionId}/logs/{logType}` | One log file, last 200 KB (`selenium`, `browser`, `chrome`, `vm`, `appium`) |
+| `testingbot://builds/{buildId}` | Tests in a build (JSON) |
+| `testingbot://insights/flaky-tests` | Flaky tests over the last 30 days; `?time_range=7d` to change it |
+
+The same recipes, plus workflow skills for running your suite on TestingBot, testing localhost, running Maestro flows and cross-browser checks, ship as agent skills in [`plugins/testingbot/skills/`](plugins/testingbot/skills/) (one `SKILL.md` per task) for agents that load skills from files.
 
 ## Usage Examples
 

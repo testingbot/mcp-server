@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
 import { TestingBotMcpServer } from "../src/server-factory.js";
 
 describe("TestingBotMcpServer.preflight", () => {
@@ -83,11 +84,11 @@ describe("TestingBotMcpServer.preflight", () => {
     expect(server.tools.tb_login.name).toBe("tb_login");
   });
 
-  it("wraps credential-check failures with a clear message", async () => {
+  it("starts anyway when TestingBot rejects the credentials", async () => {
     setNodeVersion("20.10.0");
     testingBotApiMock.getUserInfo.mockRejectedValue(new Error("401 Unauthorized"));
     const server = new TestingBotMcpServer(testingBotApiMock, configMock);
-    await expect(server.preflight()).rejects.toThrow(/credential check failed.*401 Unauthorized/);
+    await expect(server.preflight()).resolves.toBeUndefined();
   });
 });
 
@@ -146,5 +147,102 @@ describe("TestingBotMcpServer.handleToolCall (degraded-mode credential gate)", (
   it("throws for an unknown tool", async () => {
     const server = makeServer("k", "s");
     await expect(server.handleToolCall("nope", {})).rejects.toThrow(/Tool not found/);
+  });
+
+  it("rejects missing arguments with a clear message instead of calling the tool", async () => {
+    const server = makeServer("k", "s");
+    const handler = vi.fn();
+    server.tools.getTest = {
+      name: "getTest",
+      schema: { sessionId: z.string().describe("Session id") },
+      handler,
+    };
+
+    const res = await server.handleToolCall("getTest", {});
+
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toBe(
+      "Invalid arguments for getTest: sessionId: expected string, received undefined"
+    );
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("passes parsed arguments, with defaults and coercions, to the tool", async () => {
+    const server = makeServer("k", "s");
+    const handler = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+    server.tools.list = {
+      name: "list",
+      schema: {
+        limit: z
+          .union([z.number(), z.string().transform(Number)])
+          .pipe(z.number().min(1))
+          .optional()
+          .default(10),
+        offset: z.union([z.number(), z.string().transform(Number)]).optional(),
+      },
+      handler,
+    };
+
+    await server.handleToolCall("list", { offset: "20" });
+
+    expect(handler).toHaveBeenCalledWith({ limit: 10, offset: 20 });
+  });
+
+  it("keeps hidden (deprecated alias) tools callable but out of tools/list", async () => {
+    const server = makeServer("k", "s");
+    const listed = server.listTools().map((tool) => tool.name);
+    expect(listed).toContain("startLiveSession");
+    expect(listed).not.toContain("startDesktopLiveSession");
+    expect(listed).not.toContain("startMobileLiveSession");
+
+    const res = await server.handleToolCall("startDesktopLiveSession", {
+      desiredURL: "https://example.com",
+      desiredOS: "Windows",
+      desiredOSVersion: "11",
+      desiredBrowser: "chrome",
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain("browserName=chrome");
+  });
+
+  it("leaves proxied tools (raw JSON Schema) to check their own arguments", async () => {
+    const server = makeServer("k", "s");
+    const handler = vi.fn().mockResolvedValue({ content: [] });
+    server.tools.appium_gesture = {
+      name: "appium_gesture",
+      schema: {},
+      inputSchema: { type: "object" },
+      handler,
+    };
+
+    await server.handleToolCall("appium_gesture", { anything: 1 });
+
+    expect(handler).toHaveBeenCalledWith({ anything: 1 });
+  });
+});
+
+describe("TestingBotMcpServer.instructions", () => {
+  it("tells the agent to run tb_login first when no credentials are configured", () => {
+    const text = TestingBotMcpServer.instructions(false);
+    expect(text).toContain("call tb_login");
+    expect(text).toContain("Never ask the user to paste");
+  });
+
+  it("leaves out the sign-in step when credentials are configured", () => {
+    const text = TestingBotMcpServer.instructions(true);
+    expect(text).toContain("TestingBot");
+    expect(text).not.toContain("tb_login");
+  });
+
+  it("sends the instructions to the client on initialize", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const server = new TestingBotMcpServer({}, { "testingbot-key": "", "testingbot-secret": "" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await (server as any).server.connect(serverTransport);
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(clientTransport);
+    expect(client.getInstructions()).toContain("call tb_login");
+    await client.close();
   });
 });
