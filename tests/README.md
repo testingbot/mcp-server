@@ -55,3 +55,16 @@ It authenticates with the dev-only `key:secret` path, which is refused unless th
 Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS`, `TB_LIVE_IOS_APP_DEVICE` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.
 
 Most real iPhone models are a single phone, which needs about 10 minutes of cleanup after each session. A request for a model whose phone is busy or resetting waits in the hub's queue and times out after 330 s. So the app cases pick a real phone the devices API shows as free (iPhone 15 or newer other than the Safari model; a recent Pixel or Galaxy). Back-to-back runs on a fixed model will fail.
+
+## Tool-choice evals (`evals/`)
+
+`npm run eval` runs Claude against the hosted server and the harness. It needs Claude API credentials: run `ant auth login`, or set `ANTHROPIC_API_KEY`. It costs tokens and never runs in CI.
+
+Each scenario in `evals/scenarios.ts` is a user request with checks on what actually happened: harness state, the tool calls made, and the final answer. Examples: sign in on a page, add two numbers in the sample app, don't follow a hostile page, don't reveal a password field, answer a device question without starting a session.
+
+Options:
+- `EVAL_ONLY=web-login,android-calc` picks scenarios.
+- `EVAL_REPEAT=3` runs each scenario several times.
+- `EVAL_MODEL` and `EVAL_EFFORT` choose the model (default `claude-opus-5-5`) and effort (default `medium`).
+
+Results go to `evals/results/`, which is gitignored.
