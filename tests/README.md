@@ -38,6 +38,10 @@ The harness found these on its first runs, so keep the real chromedriver in the 
 - the introspection `Host` header dropped by `fetch`;
 - `id` locators that W3C drivers reject.
 
+### Shared session store
+
+`tests/e2e/shared-store.e2e.test.ts` needs Redis. It uses `REDIS_URL` when set (CI runs a `redis:7` service). Otherwise it starts a local `redis-server` on a free port, and it is skipped if there is none. `h.replica()` starts a second server process on the same hub, authorization server and resource URL.
+
 ## Live tier (`tests/live`)
 
 Runs the matrix from the PR against real devices:

@@ -1003,13 +1003,21 @@ stdio mode is unchanged.
   `WWW-Authenticate: Bearer ... resource_metadata=...`; write tools with a read-only token
   answer `403 insufficient_scope`.
 - Protected resource metadata: `/.well-known/oauth-protected-resource[/mcp]`. Health: `/healthz`.
-- Only API-backed tools are offered (see `src/hosted/tool-policy.ts`); local-file, tunnel,
-  CDP and browser/Appium automation tools stay stdio-only. Delete tools need
-  `MCP_HOSTED_DESTRUCTIVE_TOOLS=1`. Tool calls are capped at 60 s and 120 calls/min per grant.
+- Only API-backed tools are offered (see `src/hosted/tool-policy.ts`); local-file, tunnel
+  and CDP tools stay stdio-only. Delete tools need `MCP_HOSTED_DESTRUCTIVE_TOOLS=1`. Tool
+  calls are capped at 60 s and a cost-weighted 120 calls/min per grant, plus 600 requests/min
+  per IP before authentication.
+- Interactive device sessions (`startSession`, `tap`, `typeText`, `getSessionElements`, …,
+  `stopSession`) drive desktop browsers over WebDriver and mobile browsers and native apps
+  over Appium on the TestingBot hub, with the caller's token. Page and app text comes back
+  fenced as untrusted content. Element ids that went stale are refused, not re-tapped.
+- Session handles live in memory, or in Redis with `MCP_SESSION_STORE=redis://…` so several
+  processes share them and a restart keeps them. Redis never holds a credential.
 
 Environment: `MCP_PUBLIC_URL`, `OAUTH_ISSUER`, `TB_API_BASE`, `OAUTH_INTROSPECT_URL`,
 `OAUTH_INTROSPECT_HOST`, `OAUTH_INTROSPECT_SECRET` (required), `MCP_ALLOWED_HOSTS`,
-`MCP_BIND` (default `127.0.0.1`), `LOG_LEVEL`.
+`MCP_ALLOWED_ORIGINS`, `MCP_SESSION_STORE`, `TB_HUB_URL`, `MCP_BIND` (default `127.0.0.1`),
+`LOG_LEVEL`. Tests: `npm test`, `npm run test:e2e`, `npm run test:live` (see `tests/README.md`).
 
 ## Project Structure
 

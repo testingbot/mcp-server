@@ -2,9 +2,9 @@
 // SessionRegistry + HubClient over HTTP) against the fakes, on ephemeral
 // ports, and connects real MCP SDK clients to it over Streamable HTTP.
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHostedApp } from "../../src/hosted/http-app.js";
@@ -57,12 +57,14 @@ export async function startHarness(opts: HarnessOptions = {}) {
   const resourceUrl = `http://localhost:${port}/mcp`;
 
   const registry = new SessionRegistry({ hubUrl: hub.url, ...opts.registry });
-  const introspector = new Introspector({
-    url: authz.url,
-    secret: INTROSPECT_SECRET,
-    hostHeader: AUTHZ_HOST,
-    ttlMs: opts.introspectTtlMs ?? 60_000,
-  });
+  const introspectorFor = () =>
+    new Introspector({
+      url: authz.url,
+      secret: INTROSPECT_SECRET,
+      hostHeader: AUTHZ_HOST,
+      ttlMs: opts.introspectTtlMs ?? 60_000,
+    });
+  const introspector = introspectorFor();
   const app = createHostedApp({
     resourceUrl,
     issuer: "http://testingbot.test",
@@ -85,8 +87,9 @@ export async function startHarness(opts: HarnessOptions = {}) {
   }
 
   const clients: Client[] = [];
-  async function connect(tok: string | null) {
-    const transport = new StreamableHTTPClientTransport(new URL(resourceUrl), {
+  const extraServers: http.Server[] = [];
+  async function connect(tok: string | null, url = resourceUrl) {
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
       requestInit: tok ? { headers: { Authorization: `Bearer ${tok}` } } : {},
     });
     const client = new Client({ name: "harness", version: "1.0.0" });
@@ -119,8 +122,39 @@ export async function startHarness(opts: HarnessOptions = {}) {
     return { status: res.status, headers: res.headers, json, text };
   }
 
+  // Another server process: same hub, authorization server, resource URL and
+  // registry options (so the same shared store), its own registry and port.
+  async function replica(registryOpts: Partial<SessionToolsOptions> = {}) {
+    const srv = http.createServer();
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://localhost:${(srv.address() as AddressInfo).port}/mcp`;
+    const reg = new SessionRegistry({ hubUrl: hub.url, ...opts.registry, ...registryOpts });
+    srv.on(
+      "request",
+      createHostedApp({
+        resourceUrl,
+        issuer: "http://testingbot.test",
+        apiBase: api.url,
+        introspector: introspectorFor(),
+        allowedHosts: ["localhost", "127.0.0.1"],
+        sessionRegistry: reg,
+      })
+    );
+    extraServers.push(srv);
+    return {
+      url,
+      registry: reg,
+      connect: (tok: string | null) => connect(tok, url),
+      async close() {
+        srv.closeAllConnections();
+        await new Promise<void>((r) => srv.close(() => r()));
+      },
+    };
+  }
+
   return {
     resourceUrl,
+    replica,
     baseUrl: `http://localhost:${port}`,
     site,
     authz,
@@ -132,6 +166,10 @@ export async function startHarness(opts: HarnessOptions = {}) {
     raw,
     async close() {
       for (const c of clients) await c.close().catch(() => null);
+      for (const srv of extraServers) {
+        srv.closeAllConnections();
+        srv.close();
+      }
       await hub.close();
       chromedriver?.proc.kill();
       await site.close();
@@ -162,4 +200,46 @@ export function fencedValue(r: any): any {
   const m = /<untrusted-content [^>]*>\n([\s\S]*)\n<\/untrusted-content/.exec(textOf(r));
   if (!m) throw new Error(`no fenced value in: ${textOf(r).slice(0, 200)}`);
   return JSON.parse(m[1]);
+}
+
+// A throwaway redis-server for the shared-store tests: REDIS_URL when set (CI
+// service), else a local redis-server binary on a free port, else null.
+export async function startRedis(): Promise<{ url: string; close(): Promise<void> } | null> {
+  if (process.env.REDIS_URL) return { url: process.env.REDIS_URL, close: async () => {} };
+  const bin = [
+    "/opt/homebrew/bin/redis-server",
+    "/usr/local/bin/redis-server",
+    "/usr/bin/redis-server",
+  ]
+    .concat((process.env.PATH ?? "").split(":").map((d) => `${d}/redis-server`))
+    .find((p) => existsSync(p));
+  if (!bin) return null;
+  const s = net.createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const port = (s.address() as AddressInfo).port;
+  await new Promise<void>((r) => s.close(() => r()));
+  const proc = spawn(
+    bin,
+    ["--port", String(port), "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"],
+    {
+      stdio: "ignore",
+    }
+  );
+  for (let i = 0; i < 100; i++) {
+    const ok = await new Promise<boolean>((r) => {
+      const c = net.connect(port, "127.0.0.1", () => {
+        c.end();
+        r(true);
+      });
+      c.on("error", () => r(false));
+    });
+    if (ok) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return {
+    url: `redis://127.0.0.1:${port}/0`,
+    async close() {
+      proc.kill();
+    },
+  };
 }

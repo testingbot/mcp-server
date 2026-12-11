@@ -16,6 +16,9 @@ import { Introspector } from "./hosted/introspection.js";
 //   TB_HUB_URL             WebDriver hub for startSession (default https://hub.testingbot.com/wd/hub)
 //   MCP_DEV_HUB_BASIC_AUTH key:secret for the hub, local development only (localhost resource URL)
 //   MCP_ALLOWED_ORIGINS    extra browser origins allowed on /mcp (chatgpt.com, claude.ai and claude.com always are)
+//   MCP_SESSION_STORE      redis://… to share device-session handles between processes and keep them
+//                          across restarts (no credentials are stored); in memory when unset, and then a
+//                          shutdown stops the open sessions
 export async function startHttp(argv: string[] = process.argv): Promise<void> {
   const portIdx = argv.indexOf("--port");
   const port = Number(portIdx >= 0 ? argv[portIdx + 1] : (process.env.PORT ?? 3100));
