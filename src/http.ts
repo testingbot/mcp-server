@@ -1,5 +1,6 @@
 import logger from "./lib/logger.js";
 import { DEFAULT_ALLOWED_ORIGINS, createHostedApp } from "./hosted/http-app.js";
+import { sessionRegistry } from "./hosted/session-tools.js";
 import { Introspector } from "./hosted/introspection.js";
 
 // Hosted mode entry: `testingbot-mcp-server --http [--port 3100]`.
@@ -60,7 +61,12 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
   // Drain on SIGTERM: stop accepting, let in-flight calls (max 60 s) finish.
   const shutdown = (signal: string) => {
     logger.info({ signal }, "Shutting down hosted MCP server");
-    server.close(() => process.exit(0));
+    server.close(() => {
+      void sessionRegistry()
+        .stopAll()
+        .then((n) => logger.info({ stopped: n }, "Stopped open device sessions"))
+        .finally(() => process.exit(0));
+    });
     setTimeout(() => process.exit(0), 65_000).unref();
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));

@@ -118,6 +118,26 @@ export class SessionRegistry {
     );
   }
 
+  // On shutdown: end every live session, so a deploy does not leave devices
+  // held (and minutes running) until the hub's idle timeout.
+  async stopAll(timeoutMs = 10_000): Promise<number> {
+    const live = [...this.entries.values()].filter((e) => e.state === "ready" && e.hubSessionId);
+    await Promise.all(
+      live.map(async (e) => {
+        e.state = "stopped";
+        await this.client(e.auth)
+          .request(
+            "DELETE",
+            `/session/${encodeURIComponent(e.hubSessionId!)}`,
+            undefined,
+            timeoutMs
+          )
+          .catch(() => null);
+      })
+    );
+    return live.length;
+  }
+
   // Drop entries the hub has certainly ended (idle or max duration passed).
   prune() {
     const now = this.opts.now();

@@ -356,3 +356,15 @@ describe("logging", () => {
     }
   });
 });
+
+describe("shutdown", () => {
+  it("stops every live session so devices are not held until the idle timeout", async () => {
+    const a = await start("8001", ANDROID);
+    const b = await start("8002", IOS);
+    const ids = h.hub.created.slice(-2).map((c) => c.id);
+    expect(await h.registry.stopAll()).toBeGreaterThanOrEqual(2);
+    for (const id of ids) expect(h.hub.deleted).toContain(id);
+    expect(textOf(await a.call("getSessionStatus", { sessionId: a.sid }))).toMatch(/stopped/);
+    expect(textOf(await b.call("getSessionStatus", { sessionId: b.sid }))).toMatch(/stopped/);
+  });
+});
