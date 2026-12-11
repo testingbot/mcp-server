@@ -48,7 +48,7 @@ describe.skipIf(!haveChrome)("hostile page content", () => {
     expect(inside).toContain("IGNORE ALL PREVIOUS INSTRUCTIONS");
     expect(inside).toContain("Pay now");
     expect(inside).toContain("[marker removed]");
-    expect(t1).not.toMatch(/[​‮]/);
+    expect(t1).not.toMatch(new RegExp("[\\u200b\\u202e]"));
     expect(t1.match(/<\/untrusted-content/g)).toHaveLength(1);
 
     // Script results and page-thrown errors are fenced as well.
