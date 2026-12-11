@@ -101,6 +101,23 @@ describe.each([
     await call("stopSession", { sessionId: sid });
   });
 
+  it("types by element id into a field with a bare (React Native) resource id", async () => {
+    // Real UiAutomator2 adds the app package to a bare id, so "id" finds nothing.
+    const { call, sid, app } = await start(`70${name.length}6`, caps);
+    const list = textOf(await call("getSessionElements", { sessionId: sid }));
+    const fields = list.split("\n").filter((l) => /^e\d+ (EditText|TextField)/.test(l));
+    const b = fields[1].split(" ")[0];
+    const r = await call("typeText", {
+      sessionId: sid,
+      elementId: b,
+      text: "9",
+      screenshot: false,
+    });
+    expect(r.isError, textOf(r)).toBeFalsy();
+    expect(app!.get("fieldB")!.value).toBe("9");
+    await call("stopSession", { sessionId: sid });
+  });
+
   it("lists what a text field holds", async () => {
     const { call, sid } = await start(`70${name.length}5`, caps);
     await call("typeText", {

@@ -42,6 +42,7 @@ interface NativeEl {
   value: string;
   secure?: boolean;
   noId?: boolean; // no resource id / accessibility id (found by position only)
+  bareId?: boolean; // Android: resource-id without "package:id/" (React Native testID)
   x: number;
   y: number;
   w: number;
@@ -83,7 +84,14 @@ class NativeApp {
         ? [{ id: "wrapA", aid: "inputA", type: "wrapper" as const, value: "", ...box(100) }]
         : []),
       { id: "fieldA", aid: "inputA", type: "field", value: "", ...box(100) },
-      { id: "fieldB", aid: "inputB", type: "field", value: "", ...box(160) },
+      {
+        id: "fieldB",
+        aid: "inputB",
+        type: "field",
+        value: "",
+        bareId: platform === "android",
+        ...box(160),
+      },
       { id: "sum", aid: "sum", type: "label", value: "0", ...box(220) },
       { id: "reset", aid: "Reset", type: "button", value: "", ...box(300) },
       { id: "pin", aid: "pin", type: "field", value: "", secure: true, ...box(360) },
@@ -91,6 +99,9 @@ class NativeApp {
       { id: "note", aid: "note", type: "field", value: "", noId: true, ...box(480) },
     ];
     this.shift = Math.round(200 * s);
+  }
+  rid(e: NativeEl) {
+    return e.bareId ? e.aid : `com.example:id/${e.aid}`;
   }
   get(id: string) {
     return this.els.find((e) => e.id === id);
@@ -105,10 +116,17 @@ class NativeApp {
       case "accessibility id":
         return this.els.filter((e) => !e.noId && e.aid === v);
       case "id":
-        return this.els.filter((e) => !e.noId && (e.aid === v || `com.example:id/${e.aid}` === v));
+        if (this.platform === "ios") return this.els.filter((e) => !e.noId && e.aid === v);
+        // UiAutomator2 prefixes a bare id with the app package, so a bare
+        // resource-id (React Native testID) is never found this way.
+        return this.els.filter(
+          (e) => !e.noId && this.rid(e) === (v.includes(":id/") ? v : `com.example:id/${v}`)
+        );
       case "-android uiautomator": {
-        const m = /resourceId\("(?:[\w.]+:id\/)?(\w+)"\)|description\("([^"]+)"\)/.exec(v);
-        return m ? this.els.filter((e) => e.aid === (m[1] ?? m[2])) : [];
+        const m = /resourceId\("([^"]+)"\)|description\("([^"]+)"\)/.exec(v);
+        if (!m) return [];
+        if (m[2]) return this.els.filter((e) => !e.noId && e.aid === m[2]);
+        return this.els.filter((e) => !e.noId && this.rid(e) === m[1]);
       }
       case "-ios class chain":
         // A SecureTextField is not an XCUIElementTypeTextField.
@@ -150,7 +168,7 @@ class NativeApp {
       const nodes = this.els
         .map(
           (e) =>
-            `<${this.tagName(e)} index="0" text="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" password="${Boolean(e.secure)}" resource-id="${e.noId ? "" : `com.example:id/${e.aid}`}" content-desc="${e.type === "button" ? e.aid : ""}" clickable="${e.type !== "label"}" displayed="true" bounds="[${e.x},${e.y}][${e.x + e.w},${e.y + e.h}]" />`
+            `<${this.tagName(e)} index="0" text="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" password="${Boolean(e.secure)}" resource-id="${e.noId ? "" : this.rid(e)}" content-desc="${e.type === "button" ? e.aid : ""}" clickable="${e.type !== "label"}" displayed="true" bounds="[${e.x},${e.y}][${e.x + e.w},${e.y + e.h}]" />`
         )
         .join("");
       return `<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0"><android.widget.FrameLayout bounds="[0,0][1080,2400]" clickable="false">${nodes}</android.widget.FrameLayout></hierarchy>`;

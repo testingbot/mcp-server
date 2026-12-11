@@ -69,7 +69,8 @@ describe("Android native app", () => {
     await call("typeText", {
       sessionId: sid,
       using: "-android uiautomator",
-      value: 'new UiSelector().resourceId("com.example:id/inputB")',
+      // A bare resource-id, as React Native sets it: only an exact UiSelector finds it.
+      value: 'new UiSelector().resourceId("inputB")',
       text: "7",
     });
     expect(app.get("sum")!.value).toBe("12");

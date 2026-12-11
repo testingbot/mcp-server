@@ -526,8 +526,17 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
       platform === "android" ? a.password === "true" : /SecureTextField$/.test(a.type || cls);
     let locator: { using: string; value: string } | undefined;
     if (platform === "android") {
-      if (a["resource-id"]) locator = { using: "id", value: a["resource-id"] };
-      else if (a["content-desc"]) locator = { using: "accessibility id", value: a["content-desc"] };
+      // UiAutomator2's "id" adds the app package to a bare id, so a bare
+      // resource-id (React Native testID) is only found with an exact
+      // UiSelector. The accessibility id is the simplest when there is one.
+      const rid = a["resource-id"];
+      if (a["content-desc"]) locator = { using: "accessibility id", value: a["content-desc"] };
+      else if (rid && rid.includes(":id/")) locator = { using: "id", value: rid };
+      else if (rid)
+        locator = {
+          using: "-android uiautomator",
+          value: `new UiSelector().resourceId(${JSON.stringify(rid)})`,
+        };
     } else if (a.name) {
       locator = { using: "accessibility id", value: a.name };
     }
