@@ -156,3 +156,10 @@ export function handleOf(r: any): string {
   if (!m) throw new Error(`no sessionId in: ${textOf(r).slice(0, 200)}`);
   return m[1];
 }
+
+// The JSON inside an untrusted-content fence (executeScript results).
+export function fencedValue(r: any): any {
+  const m = /<untrusted-content [^>]*>\n([\s\S]*)\n<\/untrusted-content/.exec(textOf(r));
+  if (!m) throw new Error(`no fenced value in: ${textOf(r).slice(0, 200)}`);
+  return JSON.parse(m[1]);
+}

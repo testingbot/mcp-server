@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import sharp from "sharp";
 import {
+  fencedValue,
   findChromedriver,
   handleOf,
   imageOf,
@@ -19,18 +20,10 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => h?.close());
 
-const title = async (call: any, sid: string) =>
-  JSON.parse(
-    textOf(await call("executeScript", { sessionId: sid, script: "return document.title" })).match(
-      /"[^"]*"|null/
-    )![0]
-  );
-const path = async (call: any, sid: string) =>
-  JSON.parse(
-    textOf(
-      await call("executeScript", { sessionId: sid, script: "return location.pathname" })
-    ).match(/"[^"]*"/)![0]
-  );
+const js = async (call: any, sid: string, script: string) =>
+  fencedValue(await call("executeScript", { sessionId: sid, script }));
+const title = (call: any, sid: string) => js(call, sid, "return document.title");
+const path = (call: any, sid: string) => js(call, sid, "return location.pathname");
 
 describe.skipIf(!haveChrome)("desktop browser (WebDriver)", () => {
   it("signs in on a page: elements, locator tap past a hidden duplicate, typing, submit", async () => {
@@ -120,10 +113,7 @@ describe.skipIf(!haveChrome)("desktop browser (WebDriver)", () => {
     const { call } = await h.connect(h.token("5003"));
     const sid = handleOf(await call("startSession", { platform: "WIN11", url: `${h.site.url}/` }));
     await call("swipe", { sessionId: sid, direction: "up" });
-    const y = textOf(
-      await call("executeScript", { sessionId: sid, script: "return window.scrollY" })
-    );
-    expect(Number(y)).toBeGreaterThan(100);
+    expect(Number(await js(call, sid, "return window.scrollY"))).toBeGreaterThan(100);
 
     await call("openUrl", { sessionId: sid, url: `${h.site.url}/many` });
     const many = textOf(await call("getSessionElements", { sessionId: sid }));
@@ -145,11 +135,7 @@ describe.skipIf(!haveChrome)("desktop browser (WebDriver)", () => {
     const sid = handleOf(
       await call("startSession", { platform: "WIN11", url: `${h.site.url}/pricing` })
     );
-    expect(
-      textOf(
-        await call("executeScript", { sessionId: sid, script: "return [1+1, document.title]" })
-      )
-    ).toContain('[2,"Pricing"]');
+    expect(await js(call, sid, "return [1+1, document.title]")).toEqual([2, "Pricing"]);
     const r = await call("executeScript", {
       sessionId: sid,
       script: "mobile: shell",
@@ -186,9 +172,7 @@ describe.skipIf(!haveChrome)("mobile browser (Appium capabilities, emulated phon
     // scroll it into view, then tap where it is now.
     // Mobile Chrome zooms out to fit the page's 720 CSS px, as a phone does:
     // image px map to the layout viewport (innerWidth), not to the 412 px screen.
-    const vw = Number(
-      textOf(await call("executeScript", { sessionId: sid, script: "return innerWidth" }))
-    );
+    const vw = Number(await js(call, sid, "return innerWidth"));
     expect(vw).toBeGreaterThan(412);
     await call("getSessionScreenshot", { sessionId: sid });
     const k = meta.width! / vw;

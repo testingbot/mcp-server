@@ -358,6 +358,10 @@ export async function startHub(opts: { chromedriverUrl?: string } = {}) {
       }
       return err(res, 405, "unsupported operation", "Method is not implemented");
     }
+    if (rest === "/url" && method === "POST") {
+      app.presses.push(`url:${body?.url}`);
+      return send(res, 200, null);
+    }
     if (rest === "/back") {
       app.presses.push("back");
       return send(res, 200, null);

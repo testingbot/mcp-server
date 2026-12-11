@@ -15,6 +15,11 @@ export interface HostedToolPolicy {
   title: string;
   destructive?: boolean;
   idempotent?: boolean;
+  // Reaches outside TestingBot: the open web, an app under test, a remote URL.
+  // Results can carry third-party text, and clients ask more readily.
+  openWorld?: boolean;
+  // Rate-limit weight (default 1). Starting a device holds real hardware.
+  cost?: number;
 }
 
 const read = (title: string): HostedToolPolicy => ({ scope: "mcp:read", title, idempotent: true });
@@ -56,7 +61,7 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   updateTest: write("Update a test", { idempotent: true }),
   stopTest: write("Stop a test", { idempotent: true }),
   takeScreenshot: write("Take screenshots"),
-  uploadRemoteFile: write("Store an app from a URL"),
+  uploadRemoteFile: write("Store an app from a URL", { openWorld: true }),
   runMaestroTest: write("Run Maestro flows"),
   cancelMaestroRun: write("Cancel a Maestro run", { idempotent: true }),
   retryMaestroRun: write("Retry a Maestro run"),
@@ -65,17 +70,17 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
 
   // Interactive WebDriver/Appium sessions (session-tools.ts). Looking at a
   // session is a read; anything that starts it or acts on the device is a write.
-  startSession: write("Start a browser or device session"),
-  getSessionStatus: read("Session status"),
-  getSessionScreenshot: read("Session screenshot"),
-  getSessionElements: read("Elements on screen"),
-  findElements: read("Find elements"),
-  tap: write("Tap"),
-  typeText: write("Type text"),
-  swipe: write("Swipe or scroll"),
-  pressButton: write("Press a button"),
-  openUrl: write("Open a URL"),
-  executeScript: write("Run JavaScript in the page"),
+  startSession: write("Start a browser or device session", { openWorld: true, cost: 10 }),
+  getSessionStatus: { ...read("Session status"), openWorld: true },
+  getSessionScreenshot: { ...read("Session screenshot"), openWorld: true },
+  getSessionElements: { ...read("Elements on screen"), openWorld: true },
+  findElements: { ...read("Find elements"), openWorld: true },
+  tap: write("Tap", { openWorld: true }),
+  typeText: write("Type text", { openWorld: true }),
+  swipe: write("Swipe or scroll", { openWorld: true }),
+  pressButton: write("Press a button", { openWorld: true }),
+  openUrl: write("Open a URL", { openWorld: true }),
+  executeScript: write("Run JavaScript in the page", { openWorld: true, cost: 2 }),
   stopSession: write("Stop a session", { idempotent: true }),
 };
 
@@ -103,6 +108,14 @@ export function annotationsFor(policy: HostedToolPolicy) {
     readOnlyHint: readOnly,
     destructiveHint: readOnly ? false : Boolean(policy.destructive),
     idempotentHint: Boolean(policy.idempotent),
-    openWorldHint: false,
+    openWorldHint: Boolean(policy.openWorld),
   };
+}
+
+// OpenAI Apps SDK per-tool auth declaration (_meta.securitySchemes): ChatGPT
+// shows public tools before linking and asks to link for the rest.
+export function securitySchemesFor(policy: HostedToolPolicy) {
+  if (policy.scope === "public")
+    return [{ type: "noauth" }, { type: "oauth2", scopes: ["mcp:read"] }];
+  return [{ type: "oauth2", scopes: [policy.scope] }];
 }

@@ -9,18 +9,18 @@ export class RateLimiter {
     private now: () => number = Date.now
   ) {}
 
-  // True when the call may proceed; consumes one token.
-  take(key: string): boolean {
+  // True when the call may proceed; consumes `cost` tokens.
+  take(key: string, cost = 1): boolean {
     const t = this.now();
     const refillPerMs = this.capacity / this.perMs;
     const b = this.buckets.get(key) ?? { tokens: this.capacity, at: t };
     b.tokens = Math.min(this.capacity, b.tokens + (t - b.at) * refillPerMs);
     b.at = t;
-    if (b.tokens < 1) {
+    if (b.tokens < cost) {
       this.buckets.set(key, b);
       return false;
     }
-    b.tokens -= 1;
+    b.tokens -= cost;
     this.buckets.set(key, b);
     if (this.buckets.size > 50_000) this.buckets.clear();
     return true;

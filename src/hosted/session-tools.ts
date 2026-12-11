@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { z } from "zod";
 import sharp from "sharp";
+import { fenceUntrusted } from "./untrusted.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
@@ -72,6 +73,12 @@ const DEFAULTS = {
 export const IDLE_TIMEOUT_S = 300;
 export const MAX_DURATION_S = 1800;
 const MAX_ELEMENTS = 120;
+const ACTION_SETTLE_MS = 300;
+const BLOCKED_SCHEMES = /^(file|javascript|data|content|about|chrome|blob|view-source)$/;
+const screenshotArg = z
+  .boolean()
+  .optional()
+  .describe("Return a screenshot after the action (default true).");
 // Element names (tag or class) that take text, across browsers, XCUITest and UiAutomator2.
 const INPUT_TAG =
   /^(input|textarea|XCUIElementType(TextField|SecureTextField|SearchField|TextView)|android\.widget\.(EditText|AutoCompleteTextView|MultiAutoCompleteTextView))$/i;
@@ -149,9 +156,38 @@ const LOCATOR_STRATEGIES = [
   "-ios predicate string",
   "-ios class chain",
   "class name",
+  "name",
+  "tag name",
 ] as const;
 
 const handleArg = z.string().describe("The sessionId returned by startSession.");
+const CSS_ESCAPE = (c: string) => c.replace(/[^\w-]/g, (ch) => `\\${ch}`);
+
+// W3C WebDriver only knows css selector, link text, partial link text, tag
+// name and xpath; Selenium clients rewrite id/name/class name to CSS before
+// sending. Browser sessions get the same rewrite; Appium takes them as they are.
+export function wireLocator(kind: SessionKind, using: string, value: string) {
+  if (kind === "native") return { using, value };
+  const q = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  switch (using) {
+    case "id":
+      return { using: "css selector", value: `[id=${q(value)}]` };
+    case "name":
+      return { using: "css selector", value: `[name=${q(value)}]` };
+    case "class name":
+      return {
+        using: "css selector",
+        value: `.${value
+          .trim()
+          .split(/\s+/)
+          .map((c) => CSS_ESCAPE(c))
+          .join(".")}`,
+      };
+    default:
+      return { using, value };
+  }
+}
+
 const locatorArgs = {
   using: z
     .enum(LOCATOR_STRATEGIES)
@@ -413,7 +449,10 @@ export function addSessionTools(
     return {
       content: [
         { type: "image", data: shot.data, mimeType: "image/jpeg" },
-        { type: "text", text: `${caption} Screenshot ${shot.width}x${shot.height} px.` },
+        {
+          type: "text",
+          text: `${caption} Screenshot ${shot.width}x${shot.height} px; tap and swipe x/y are in these pixels.`.trim(),
+        },
       ],
     };
   }
@@ -439,10 +478,11 @@ export function addSessionTools(
     if (args.using && args.value) {
       // Pages often repeat an element (a desktop and a mobile nav): take the
       // first one that is displayed, as a person would.
-      const found = (await hub.request("POST", hub.s(id, "/elements"), {
-        using: args.using,
-        value: args.value,
-      })) as any[];
+      const found = (await hub.request(
+        "POST",
+        hub.s(id, "/elements"),
+        wireLocator(e.kind, String(args.using), String(args.value))
+      )) as any[];
       const ids = (found ?? []).map(elementId).filter((x): x is string => Boolean(x));
       if (ids.length === 0) throw new Error(`No element matches ${args.using} "${args.value}".`);
       let webId: string | undefined;
@@ -503,6 +543,19 @@ export function addSessionTools(
       await hub.request("DELETE", hub.s(id, "/actions"));
     } catch {
       // Some drivers do not implement releaseActions; nothing is held anyway.
+    }
+  }
+
+  // Actions answer with what the screen shows now, so the model needs no extra
+  // screenshot call (and no extra confirmation in clients that ask per call).
+  async function afterAction(e: Entry, hub: HubClient, id: string, message: string, args: any) {
+    if (args.screenshot === false) return text(message);
+    await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
+    try {
+      return await screenshotContent(e, hub, id, message);
+    } catch (err) {
+      if (isEndedSession(err)) throw err;
+      return text(`${message} (No screenshot: ${hubMessage(err)})`);
     }
   }
 
@@ -636,7 +689,6 @@ export function addSessionTools(
       status: "ready",
       kind: e.kind,
       target: e.description,
-      testUrl: testUrl(e.hubSessionId!),
       ...(e.error ? { warning: e.error } : {}),
     };
     try {
@@ -726,7 +778,7 @@ export function addSessionTools(
       }
       if (lines.length === 0 || (e.kind !== "native" && lines.length === 1))
         lines.push("No visible elements found; use a screenshot and x/y.");
-      return text(lines.join("\n"));
+      return text(fenceUntrusted(lines.join("\n"), e.kind === "native" ? "app" : "page"));
     },
   };
 
@@ -738,10 +790,11 @@ export function addSessionTools(
     handler: async (args: any) => {
       const { e, hub, id } = await ready(args.sessionId);
       const found =
-        (await hub.request("POST", hub.s(id, "/elements"), {
-          using: args.using,
-          value: args.value,
-        })) ?? [];
+        (await hub.request(
+          "POST",
+          hub.s(id, "/elements"),
+          wireLocator(e.kind, String(args.using), String(args.value))
+        )) ?? [];
       e.elements.clear();
       const lines: string[] = [];
       for (const [i, f] of (found as any[]).slice(0, 20).entries()) {
@@ -761,7 +814,7 @@ export function addSessionTools(
       }
       return text(
         lines.length
-          ? `${found.length} found.\n${lines.join("\n")}`
+          ? `${found.length} found.\n${fenceUntrusted(lines.join("\n"), e.kind === "native" ? "app" : "page")}`
           : `No element matches ${args.using} "${args.value}".`
       );
     },
@@ -772,6 +825,7 @@ export function addSessionTools(
     description:
       "Tap (click) an element: an elementId from getSessionElements/findElements, a locator (using + value), or x/y in the last screenshot's pixels.",
     schema: {
+      screenshot: screenshotArg,
       sessionId: handleArg,
       elementId: z.string().optional(),
       ...locatorArgs,
@@ -792,7 +846,7 @@ export function addSessionTools(
           { type: "pointerUp", button: 0 },
         ]);
       }
-      return text(`Tapped ${t.label}. Take a screenshot to see the result.`);
+      return afterAction(e, hub, id, `Tapped ${t.label}.`, args);
     },
   };
 
@@ -827,6 +881,7 @@ export function addSessionTools(
     description:
       "Type text into a field: an elementId, a locator (using + value), or, with neither, the field that has focus. Set clear to replace what is there; submit to press Enter afterwards.",
     schema: {
+      screenshot: screenshotArg,
       sessionId: handleArg,
       text: z.string(),
       elementId: z.string().optional(),
@@ -870,7 +925,13 @@ export function addSessionTools(
           actions: [{ type: "key", id: "keyboard", actions: keys }],
         });
       }
-      return text(`Typed ${JSON.stringify(args.text)}${args.submit ? " and pressed Enter" : ""}.`);
+      return afterAction(
+        e,
+        hub,
+        id,
+        `Typed ${String(args.text).length} characters${args.submit ? " and pressed Enter" : ""}.`,
+        args
+      );
     },
   };
 
@@ -879,6 +940,7 @@ export function addSessionTools(
     description:
       "Swipe or scroll. direction is the way the finger moves: 'up' scrolls the content down. Or give fromX/fromY/toX/toY in the last screenshot's pixels.",
     schema: {
+      screenshot: screenshotArg,
       sessionId: handleArg,
       direction: z.enum(["up", "down", "left", "right"]).optional(),
       fromX: z.number().optional(),
@@ -896,7 +958,7 @@ export function addSessionTools(
             "window.scrollBy(arguments[0] * innerWidth * 0.7, arguments[1] * innerHeight * 0.7)",
           args: [dx, dy],
         });
-        return text(`Scrolled (finger ${args.direction}).`);
+        return afterAction(e, hub, id, `Scrolled (finger ${args.direction}).`, args);
       }
       let from: [number, number], to: [number, number];
       if (args.direction) {
@@ -944,7 +1006,7 @@ export function addSessionTools(
         { type: "pointerMove", duration: 400, x: to[0], y: to[1], origin: "viewport" },
         { type: "pointerUp", button: 0 },
       ]);
-      return text(`Swiped ${args.direction ?? "as given"}.`);
+      return afterAction(e, hub, id, `Swiped ${args.direction ?? "as given"}.`, args);
     },
   };
 
@@ -953,6 +1015,7 @@ export function addSessionTools(
     description:
       "Press a device or browser button: home, back, enter, or rotate to landscape/portrait. home and the rotations are for Android and iOS sessions.",
     schema: {
+      screenshot: screenshotArg,
       sessionId: handleArg,
       button: z.enum(["home", "back", "enter", "landscape", "portrait"]),
     },
@@ -1000,20 +1063,26 @@ export function addSessionTools(
       } else {
         return fail(`${b} is not available on desktop browsers.`);
       }
-      return text(`Pressed ${b}.`);
+      return afterAction(e, hub, id, `Pressed ${b}.`, args);
     },
   };
 
   tools.openUrl = {
     name: "openUrl",
     description: "Open a URL in the session's browser, or a deep link in a native app session.",
-    schema: { sessionId: handleArg, url: z.string() },
+    schema: { sessionId: handleArg, url: z.string(), screenshot: screenshotArg },
     handler: async (args: any) => {
-      const { hub, id } = await ready(args.sessionId);
-      if (!/^[a-z][\w+.-]*:\/\//i.test(String(args.url)))
+      const { e, hub, id } = await ready(args.sessionId);
+      const url = String(args.url);
+      const scheme = /^([a-z][\w+.-]*):/i.exec(url)?.[1]?.toLowerCase();
+      if (!scheme || !/^[a-z][\w+.-]*:\/\//i.test(url))
         return fail("Give a full URL, e.g. https://example.com.");
-      await hub.request("POST", hub.s(id, "/url"), { url: String(args.url) }, 55_000);
-      return text(`Opened ${args.url}.`);
+      // Browsers: web pages only (no file:, javascript:, data:, chrome:).
+      // Apps: deep links, but not schemes that read local files or run code.
+      if (e.kind !== "native" ? !/^https?$/.test(scheme) : BLOCKED_SCHEMES.test(scheme))
+        return fail(`${scheme}: URLs are not allowed here.`);
+      await hub.request("POST", hub.s(id, "/url"), { url }, 55_000);
+      return afterAction(e, hub, id, `Opened ${url}.`, args);
     },
   };
 
@@ -1031,12 +1100,21 @@ export function addSessionTools(
       if (e.kind === "native") return fail("executeScript only works in browser sessions.");
       if (/^\s*mobile\s*:/i.test(String(args.script)))
         return fail("Appium mobile: commands are not available here.");
-      const result = await hub.request("POST", hub.s(id, "/execute/sync"), {
-        script: String(args.script),
-        args: Array.isArray(args.args) ? args.args : [],
-      });
+      let result: unknown;
+      try {
+        result = await hub.request("POST", hub.s(id, "/execute/sync"), {
+          script: String(args.script),
+          args: Array.isArray(args.args) ? args.args : [],
+        });
+      } catch (err) {
+        // A script error carries the page's own text (throw new Error(...)).
+        if (isEndedSession(err)) throw err;
+        return fail(`The script failed: ${fenceUntrusted(hubMessage(err), "script")}`);
+      }
       const out = JSON.stringify(result ?? null);
-      return text(out.length > 20_000 ? `${out.slice(0, 20_000)}… (truncated)` : out);
+      return text(
+        fenceUntrusted(out.length > 20_000 ? `${out.slice(0, 20_000)}… (truncated)` : out, "script")
+      );
     },
   };
 

@@ -136,7 +136,7 @@ describe("buildCapabilities", () => {
 });
 
 describe("session lifecycle", () => {
-  it("starts with the caller's bearer, returns a ready session with a screenshot and test link", async () => {
+  it("starts with the caller's bearer and returns a ready session with a screenshot", async () => {
     const hub = fakeHub({ shot: await png(1080, 2340), windowWidth: 412 });
     const reg = new SessionRegistry({
       hubUrl: "https://hub.test/wd/hub",
@@ -157,8 +157,9 @@ describe("session lifecycle", () => {
     expect(info).toMatchObject({
       status: "ready",
       kind: "mobile-browser",
-      testUrl: "https://testingbot.com/members/tests/hub-123",
     });
+    // The hub session id drives the session; it stays out of the chat while live.
+    expect(textOf(r)).not.toContain("hub-123");
     expect(hub.calls[0].auth).toBe("Bearer tok-alice");
     expect(
       hub.calls.some((c) => c.path === "/session/hub-123/url" && c.body.url === "https://x.test/")

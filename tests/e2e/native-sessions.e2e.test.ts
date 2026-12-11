@@ -41,10 +41,11 @@ describe("Android native app", () => {
     const { call, sid, tok, r } = await start("1001", ANDROID);
     const { app, hubId, created } = appOf(sid);
 
-    // Ready with a downscaled JPEG and a link to the test page.
+    // Ready with a downscaled JPEG. The hub session id (which drives the
+    // session) stays out of the chat until the session is over.
     const info = JSON.parse(textOf(r).split(" Screenshot")[0]);
     expect(info).toMatchObject({ status: "ready", kind: "native" });
-    expect(info.testUrl).toMatch(/^https:\/\/testingbot\.com\/members\/tests\//);
+    expect(textOf(r)).not.toContain(hubId);
     const img = imageOf(r);
     expect(img.mimeType).toBe("image/jpeg");
     const meta = await sharp(Buffer.from(img.data, "base64")).metadata();
@@ -103,6 +104,7 @@ describe("Android native app", () => {
 
     const stop = await call("stopSession", { sessionId: sid });
     expect(textOf(stop)).toMatch(/Session stopped/);
+    expect(textOf(stop)).toContain(`https://testingbot.com/members/tests/${hubId}`);
     expect(h.hub.deleted).toContain(hubId);
     const after = await call("getSessionScreenshot", { sessionId: sid });
     expect(after.isError).toBe(true);
