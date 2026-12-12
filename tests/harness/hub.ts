@@ -40,6 +40,9 @@ interface NativeEl {
   aid: string; // accessibility id / resource id suffix
   type: "field" | "label" | "button" | "wrapper";
   value: string;
+  secure?: boolean;
+  noId?: boolean; // no resource id / accessibility id (found by position only)
+  bareId?: boolean; // Android: resource-id without "package:id/" (React Native testID)
   x: number;
   y: number;
   w: number;
@@ -50,6 +53,22 @@ class NativeApp {
   activeId: string | null = null;
   orientation = "PORTRAIT";
   presses: string[] = [];
+  shift = 0;
+  // Like a real phone's soft keyboard: focusing a field pans everything up.
+  panOnKeyboard = false;
+  panned = false;
+  focus(id: string) {
+    this.activeId = id;
+    if (this.panOnKeyboard && !this.panned) {
+      this.panned = true;
+      for (const e of this.els) e.y -= 120;
+    }
+  }
+  // "More" changes the screen: Reset disappears and field A moves down.
+  changeScreen() {
+    this.els = this.els.filter((e) => e.id !== "reset");
+    for (const e of this.els) if (e.aid === "inputA") e.y += this.shift;
+  }
   constructor(public platform: "android" | "ios") {
     const W = platform === "ios" ? 390 : 1080;
     const s = platform === "ios" ? 1 : 2.75;
@@ -65,10 +84,24 @@ class NativeApp {
         ? [{ id: "wrapA", aid: "inputA", type: "wrapper" as const, value: "", ...box(100) }]
         : []),
       { id: "fieldA", aid: "inputA", type: "field", value: "", ...box(100) },
-      { id: "fieldB", aid: "inputB", type: "field", value: "", ...box(160) },
+      {
+        id: "fieldB",
+        aid: "inputB",
+        type: "field",
+        value: "",
+        bareId: platform === "android",
+        ...box(160),
+      },
       { id: "sum", aid: "sum", type: "label", value: "0", ...box(220) },
       { id: "reset", aid: "Reset", type: "button", value: "", ...box(300) },
+      { id: "pin", aid: "pin", type: "field", value: "", secure: true, ...box(360) },
+      { id: "more", aid: "More", type: "button", value: "", ...box(420) },
+      { id: "note", aid: "note", type: "field", value: "", noId: true, ...box(480) },
     ];
+    this.shift = Math.round(200 * s);
+  }
+  rid(e: NativeEl) {
+    return e.bareId ? e.aid : `com.example:id/${e.aid}`;
   }
   get(id: string) {
     return this.els.find((e) => e.id === id);
@@ -81,15 +114,25 @@ class NativeApp {
     const v = value;
     switch (using) {
       case "accessibility id":
-        return this.els.filter((e) => e.aid === v);
+        return this.els.filter((e) => !e.noId && e.aid === v);
       case "id":
-        return this.els.filter((e) => e.aid === v || `com.example:id/${e.aid}` === v);
+        if (this.platform === "ios") return this.els.filter((e) => !e.noId && e.aid === v);
+        // UiAutomator2 prefixes a bare id with the app package, so a bare
+        // resource-id (React Native testID) is never found this way.
+        return this.els.filter(
+          (e) => !e.noId && this.rid(e) === (v.includes(":id/") ? v : `com.example:id/${v}`)
+        );
       case "-android uiautomator": {
-        const m = /resourceId\("(?:[\w.]+:id\/)?(\w+)"\)|description\("([^"]+)"\)/.exec(v);
-        return m ? this.els.filter((e) => e.aid === (m[1] ?? m[2])) : [];
+        const m = /resourceId\("([^"]+)"\)|description\("([^"]+)"\)/.exec(v);
+        if (!m) return [];
+        if (m[2]) return this.els.filter((e) => !e.noId && e.aid === m[2]);
+        return this.els.filter((e) => !e.noId && this.rid(e) === m[1]);
       }
       case "-ios class chain":
-        return v.includes("TextField") ? this.els.filter((e) => e.type === "field") : [];
+        // A SecureTextField is not an XCUIElementTypeTextField.
+        return v.includes("TextField")
+          ? this.els.filter((e) => e.type === "field" && !e.secure)
+          : [];
       case "-ios predicate string": {
         const m = /name == '([^']+)'/.exec(v);
         return m ? this.els.filter((e) => e.aid === m[1] && e.type !== "wrapper") : [];
@@ -110,6 +153,7 @@ class NativeApp {
         button: "android.widget.Button",
         wrapper: "android.view.View",
       }[e.type];
+    if (e.secure) return "XCUIElementTypeSecureTextField";
     return {
       field: "XCUIElementTypeTextField",
       label: "XCUIElementTypeStaticText",
@@ -124,7 +168,7 @@ class NativeApp {
       const nodes = this.els
         .map(
           (e) =>
-            `<${this.tagName(e)} index="0" text="${esc(e.value)}" resource-id="com.example:id/${e.aid}" content-desc="${e.type === "button" ? e.aid : ""}" clickable="${e.type !== "label"}" displayed="true" bounds="[${e.x},${e.y}][${e.x + e.w},${e.y + e.h}]" />`
+            `<${this.tagName(e)} index="0" text="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" password="${Boolean(e.secure)}" resource-id="${e.noId ? "" : this.rid(e)}" content-desc="${e.type === "button" ? e.aid : ""}" clickable="${e.type !== "label"}" displayed="true" bounds="[${e.x},${e.y}][${e.x + e.w},${e.y + e.h}]" />`
         )
         .join("");
       return `<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0"><android.widget.FrameLayout bounds="[0,0][1080,2400]" clickable="false">${nodes}</android.widget.FrameLayout></hierarchy>`;
@@ -132,7 +176,7 @@ class NativeApp {
     const nodes = this.els
       .map(
         (e) =>
-          `<${this.tagName(e)} type="${this.tagName(e)}" name="${e.aid}" label="${e.type === "label" ? esc(e.value) : e.aid}" value="${esc(e.value)}" enabled="true" visible="true" x="${e.x}" y="${e.y}" width="${e.w}" height="${e.h}"/>`
+          `<${this.tagName(e)} type="${this.tagName(e)}" name="${e.noId ? "" : e.aid}" label="${e.type === "label" ? esc(e.value) : e.aid}" value="${esc(e.secure ? "\u2022".repeat(e.value.length) : e.value)}" enabled="true" visible="true" x="${e.x}" y="${e.y}" width="${e.w}" height="${e.h}"/>`
       )
       .join("");
     return `<?xml version="1.0" encoding="UTF-8"?><AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Calc" label="Calc" visible="true" x="0" y="0" width="390" height="844"><XCUIElementTypeWindow type="XCUIElementTypeWindow" visible="true" x="0" y="0" width="390" height="844">${nodes}</XCUIElementTypeWindow></XCUIElementTypeApplication></AppiumAUT>`;
@@ -145,7 +189,8 @@ class NativeApp {
   tap(x: number, y: number) {
     const e = this.hit(x, y);
     if (!e) return;
-    if (e.type === "field") this.activeId = e.id;
+    if (e.type === "field") this.focus(e.id);
+    if (e.id === "more") this.changeScreen();
     if (e.id === "reset") {
       this.get("fieldA")!.value = "";
       this.get("fieldB")!.value = "";
@@ -405,6 +450,8 @@ export async function startHub(opts: { chromedriverUrl?: string } = {}) {
       switch (elm[2]) {
         case "displayed":
           return send(res, 200, true);
+        case "rect":
+          return send(res, 200, { x: e.x, y: e.y, width: e.w, height: e.h });
         case "name":
           return send(res, 200, app.tagName(e));
         case "text":
@@ -424,7 +471,7 @@ export async function startHub(opts: { chromedriverUrl?: string } = {}) {
           return send(res, 200, e.type === "wrapper" ? null : e.value);
         case "click":
           app.tap(e.x + 1, e.y + 1);
-          if (e.type === "field") app.activeId = e.id;
+          if (e.type === "field") app.focus(e.id);
           return send(res, 200, null);
         case "clear":
           // XCUITest number pads: clear succeeds and changes nothing.

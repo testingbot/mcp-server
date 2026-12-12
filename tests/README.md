@@ -2,11 +2,11 @@
 
 Three tiers, cheapest first.
 
-| Tier | Command | What runs | Time |
-|---|---|---|---|
-| Unit | `npm test` | Each module on its own, with fake `fetch` | ~5 s |
-| End to end | `npm run test:e2e` | The real hosted server over HTTP against fakes and a real Chrome (below) | ~10 s |
-| Live | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
+| Tier       | Command                                            | What runs                                                                    | Time     |
+| ---------- | -------------------------------------------------- | ---------------------------------------------------------------------------- | -------- |
+| Unit       | `npm test`                                         | Each module on its own, with fake `fetch`                                    | ~5 s     |
+| End to end | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below)     | ~10 s    |
+| Live       | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
 
 ## End-to-end harness (`tests/harness`, `tests/e2e`)
 
@@ -38,6 +38,10 @@ The harness found these on its first runs, so keep the real chromedriver in the 
 - the introspection `Host` header dropped by `fetch`;
 - `id` locators that W3C drivers reject.
 
+### Shared session store
+
+`tests/e2e/shared-store.e2e.test.ts` needs Redis. It uses `REDIS_URL` when set (CI runs a `redis:7` service). Otherwise it starts a local `redis-server` on a free port, and it is skipped if there is none. `h.replica()` starts a second server process on the same hub, authorization server and resource URL.
+
 ## Live tier (`tests/live`)
 
 Runs the matrix from the PR against real devices:
@@ -48,4 +52,6 @@ Runs the matrix from the PR against real devices:
 
 It authenticates with the dev-only `key:secret` path, which is refused unless the resource URL is on localhost, until the hub accepts OAuth bearers in production.
 
-Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.
+Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS`, `TB_LIVE_IOS_APP_DEVICE` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.
+
+Most real iPhone models are a single phone, which needs about 10 minutes of cleanup after each session. A request for a model whose phone is busy or resetting waits in the hub's queue and times out after 330 s. So the app cases pick a real phone the devices API shows as free (iPhone 15 or newer other than the Safari model; a recent Pixel or Galaxy). Back-to-back runs on a fixed model will fail.

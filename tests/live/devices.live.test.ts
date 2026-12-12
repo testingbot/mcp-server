@@ -6,7 +6,9 @@
 // Auth is the dev-only key:secret path (refused unless the resource URL is on
 // localhost), because OAuth bearers need the hub change deployed. Devices can
 // be overridden: TB_LIVE_ANDROID, TB_LIVE_ANDROID_APP_DEVICE, TB_LIVE_IOS,
-// TB_LIVE_IOS_VERSION. Only cases named in TB_LIVE_ONLY run when it is set
+// TB_LIVE_IOS_APP_DEVICE, TB_LIVE_IOS_VERSION. Most real iPhone models are a
+// single phone that needs ~10 minutes of cleanup after a session (TB-1479),
+// so the app case picks a currently free iPhone other than Safari's model. Only cases named in TB_LIVE_ONLY run when it is set
 // (comma list of: desktop, android-browser, android-app, ios-browser, ios-app).
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -64,6 +66,29 @@ afterAll(async () => {
 });
 
 // Start, then poll until ready (real devices can take minutes).
+// A real device that is free right now (not `avoid`), newest name first. Most
+// models are one phone, so a fixed model is often busy or resetting (TB-1479).
+async function freeDevice(
+  platform: "ios" | "android",
+  name: RegExp,
+  avoid?: string
+): Promise<string> {
+  const auth = Buffer.from(`${process.env.TB_KEY}:${process.env.TB_SECRET}`).toString("base64");
+  const res = await fetch("https://api.testingbot.com/v1/devices/available", {
+    headers: { Authorization: `Basic ${auth}` },
+  });
+  const list = ((await res.json()) as any[]).filter(
+    (d) =>
+      d.available &&
+      String(d.platform_name).toLowerCase() === platform &&
+      name.test(String(d.name)) &&
+      d.name !== avoid
+  );
+  list.sort((a, b) => String(b.name).localeCompare(String(a.name), "en", { numeric: true }));
+  if (!list.length) throw new Error(`No free real ${platform} device matching ${name} right now`);
+  return String(list[0].name);
+}
+
 async function startReady(args: Record<string, unknown>) {
   let r = await call("startSession", {
     name: `Hosted MCP live: ${args.deviceName ?? args.platform}`,
@@ -125,7 +150,13 @@ describe.skipIf(!live)("live: real hub and devices", () => {
     async () => {
       const sid = await startReady({
         platform: "Android",
-        deviceName: process.env.TB_LIVE_ANDROID_APP_DEVICE ?? "Pixel 10",
+        deviceName:
+          process.env.TB_LIVE_ANDROID_APP_DEVICE ??
+          (await freeDevice(
+            "android",
+            /^(Pixel (8|9|10)|Galaxy S2[3-6])/,
+            process.env.TB_LIVE_ANDROID
+          )),
         app: "https://testingbot.com/appium/sample.apk",
       });
       // The sample app pre-fills both fields with 0: type into the listed
@@ -169,7 +200,9 @@ describe.skipIf(!live)("live: real hub and devices", () => {
     async () => {
       const sid = await startReady({
         platform: "iOS",
-        deviceName: process.env.TB_LIVE_IOS ?? "iPhone 17 Pro",
+        deviceName:
+          process.env.TB_LIVE_IOS_APP_DEVICE ??
+          (await freeDevice("ios", /^iPhone 1[5-9]/, process.env.TB_LIVE_IOS ?? "iPhone 17 Pro")),
         platformVersion: process.env.TB_LIVE_IOS_VERSION,
         app: "https://testingbot.com/appium/sample.ipa",
       });

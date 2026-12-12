@@ -69,7 +69,8 @@ describe("Android native app", () => {
     await call("typeText", {
       sessionId: sid,
       using: "-android uiautomator",
-      value: 'new UiSelector().resourceId("com.example:id/inputB")',
+      // A bare resource-id, as React Native sets it: only an exact UiSelector finds it.
+      value: 'new UiSelector().resourceId("inputB")',
       text: "7",
     });
     expect(app.get("sum")!.value).toBe("12");
@@ -91,7 +92,8 @@ describe("Android native app", () => {
         value: "//android.widget.EditText",
       })
     );
-    expect(found).toMatch(/2 found/);
+    // The two number fields, the PIN field (whose value never shows) and a note.
+    expect(found).toMatch(/4 found/);
 
     await call("pressButton", { sessionId: sid, button: "home" });
     await call("pressButton", { sessionId: sid, button: "back" });
@@ -169,7 +171,7 @@ describe("iOS native app (XCUITest quirks)", () => {
         value: "**/XCUIElementTypeTextField",
       })
     );
-    expect(chain).toMatch(/2 found/);
+    expect(chain).toMatch(/3 found/); // A, B and the note (not the secure PIN field)
     expect(chain).toMatch(/20/);
 
     // Element list skips the container that repeats the field.

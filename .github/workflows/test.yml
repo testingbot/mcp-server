@@ -29,7 +29,17 @@ jobs:
   e2e:
     # The hosted server end to end: real HTTP, fake auth/API/Appium backends and
     # real chromedriver + Chrome (preinstalled on ubuntu-latest, $CHROMEWEBDRIVER).
+    # Redis for the shared session store tests.
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

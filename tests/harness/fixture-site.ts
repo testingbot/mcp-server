@@ -30,6 +30,15 @@ export const PAGES: Record<string, string> = {
      </form>
      <p id="result"></p>`
   ),
+  // Element state, and a button that rebuilds the form (old element ids go stale).
+  "/refs": page(
+    "Refs",
+    `<div id="box"><input id="agree" type="checkbox" checked><label for="agree">Agree</label>
+       <button id="go" disabled>Continue</button>
+       <input id="pw" type="password" value="hunter2-secret" aria-label="Secret">
+       <input id="q" type="text" value="red shoes" aria-label="Search"></div>
+     <button id="rebuild" onclick="const b=document.getElementById('box');b.innerHTML=b.innerHTML;document.title='Rebuilt'">Rebuild</button>`
+  ),
   // A button at a fixed CSS position: x/y taps given in screenshot pixels must land on it.
   "/coords": page(
     "Coords",

@@ -2,7 +2,9 @@ import crypto from "crypto";
 import { z } from "zod";
 import sharp from "sharp";
 import { fenceUntrusted } from "./untrusted.js";
+import logger from "../lib/logger.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
+import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
 //
@@ -32,7 +34,20 @@ interface ElementTarget {
   x?: number; // centre, in pointer (viewport / window) units
   y?: number;
   label: string;
+  // Native apps: how to find the element again (resource id or accessibility
+  // id), and its class, so a tap on an old id never hits whatever moved there.
+  locator?: { using: string; value: string };
+  cls?: string;
+  input?: boolean; // a text field's label is its text, which typing changes
+  // Position among listed elements of the same class (and label, unless a
+  // text field), and how many there were: the soft keyboard pans the window,
+  // so an id-less field is found again by order, not by coordinates.
+  ordinal?: number;
+  peers?: number;
 }
+
+export const STALE_ELEMENT =
+  "The screen changed since that element id was listed (it is gone or moved). Call getSessionElements again and use the new id.";
 
 interface Entry {
   handle: string;
@@ -57,6 +72,7 @@ export interface SessionToolsOptions {
   fetchImpl?: typeof fetch;
   startWaitMs?: number; // how long startSession blocks before returning "starting"
   sessionStartTimeoutMs?: number;
+  store?: SessionStore; // shared handles (Redis); in memory when absent
   maxSessionsPerUser?: number;
   screenshotMaxSide?: number;
   now?: () => number;
@@ -84,9 +100,11 @@ const INPUT_TAG =
   /^(input|textarea|XCUIElementType(TextField|SecureTextField|SearchField|TextView)|android\.widget\.(EditText|AutoCompleteTextView|MultiAutoCompleteTextView))$/i;
 
 export class SessionRegistry {
+  // This process's view. With a store, the store is the truth and these are
+  // refreshed from it; the start promise and the starting token stay local.
   private entries = new Map<string, Entry>();
-  readonly opts: Required<Omit<SessionToolsOptions, "hubUrl" | "fetchImpl">> &
-    Pick<SessionToolsOptions, "hubUrl" | "fetchImpl">;
+  readonly opts: Required<Omit<SessionToolsOptions, "hubUrl" | "fetchImpl" | "store">> &
+    Pick<SessionToolsOptions, "hubUrl" | "fetchImpl" | "store">;
 
   constructor(opts: SessionToolsOptions = {}) {
     this.opts = {
@@ -96,31 +114,116 @@ export class SessionRegistry {
     } as any;
   }
 
+  get shared(): boolean {
+    return Boolean(this.opts.store);
+  }
+
   client(auth: HubAuth): HubClient {
     return new HubClient({ hubUrl: this.opts.hubUrl, auth, fetchImpl: this.opts.fetchImpl });
   }
 
-  add(e: Entry) {
-    this.entries.set(e.handle, e);
+  private ttl(e: Entry) {
+    return e.startedAt + (MAX_DURATION_S + 120) * 1000 - this.opts.now();
   }
 
-  get(handle: string, owner: string): Entry | undefined {
+  async add(e: Entry) {
+    this.entries.set(e.handle, e);
+    await this.save(e);
+  }
+
+  async save(e: Entry | undefined) {
+    if (!e || !this.opts.store) return;
+    const stored: StoredEntry = {
+      handle: e.handle,
+      owner: e.owner,
+      kind: e.kind,
+      platform: e.platform,
+      state: e.state,
+      hubSessionId: e.hubSessionId,
+      error: e.error,
+      startedAt: e.startedAt,
+      lastUsed: e.lastUsed,
+      elements: [...e.elements.entries()],
+      shotScale: e.shotScale,
+      description: e.description,
+    };
+    await this.opts.store.save(stored, this.ttl(e));
+  }
+
+  // The entry for this user's handle, refreshed from the store. A handle of
+  // another user is the same as an unknown one.
+  async get(handle: string, owner: string, auth?: HubAuth): Promise<Entry | undefined> {
+    const key = String(handle ?? "");
+    const local = this.entries.get(key);
+    if (!this.opts.store) return local && local.owner === owner ? local : undefined;
+    const stored = await this.opts.store.load(owner, key);
+    if (!stored) {
+      if (local?.owner === owner) this.entries.delete(key);
+      return undefined;
+    }
+    const e: Entry =
+      local && local.owner === owner
+        ? local
+        : ({ auth: auth ?? { basic: "" }, elements: new Map() } as unknown as Entry);
+    Object.assign(e, {
+      handle: stored.handle,
+      owner: stored.owner,
+      kind: stored.kind,
+      platform: stored.platform,
+      hubSessionId: stored.hubSessionId,
+      error: stored.error,
+      startedAt: stored.startedAt,
+      lastUsed: Math.max(stored.lastUsed, local?.lastUsed ?? 0),
+      shotScale: stored.shotScale,
+      description: stored.description,
+      elements: new Map(stored.elements as [string, ElementTarget][]),
+    });
+    // The process that is starting it knows best while its start is pending.
+    if (!(local?.pending && local.state === "starting")) e.state = stored.state as Entry["state"];
+    // A start whose process went away never finishes: call it failed.
+    if (
+      e.state === "starting" &&
+      !e.pending &&
+      this.opts.now() - e.startedAt > this.opts.sessionStartTimeoutMs + 60_000
+    ) {
+      e.state = "failed";
+      e.error = "The server restarted while this session was starting. Start it again.";
+    }
+    if (auth) e.auth = auth;
+    this.entries.set(key, e);
+    return e;
+  }
+
+  // This process's copy, as the last tool call left it (no store read).
+  local(handle: string, owner: string): Entry | undefined {
     const e = this.entries.get(String(handle ?? ""));
     return e && e.owner === owner ? e : undefined;
   }
 
-  activeFor(owner: string): Entry[] {
+  async activeFor(owner: string): Promise<Entry[]> {
     const idleCutoff = this.opts.now() - IDLE_TIMEOUT_S * 1000;
-    return [...this.entries.values()].filter(
+    const all: { state: string; lastUsed: number; owner: string }[] = this.opts.store
+      ? await this.opts.store.listOwner(owner)
+      : [...this.entries.values()];
+    return all.filter(
       (e) =>
         e.owner === owner &&
         (e.state === "starting" || (e.state === "ready" && e.lastUsed > idleCutoff))
-    );
+    ) as Entry[];
+  }
+
+  async withOwnerLock<T>(owner: string, fn: () => Promise<T>): Promise<T> {
+    return this.opts.store ? this.opts.store.withOwnerLock(owner, fn) : fn();
   }
 
   // On shutdown: end every live session, so a deploy does not leave devices
-  // held (and minutes running) until the hub's idle timeout.
+  // held (and minutes running) until the hub's idle timeout. With a shared
+  // store the sessions outlive this process, so they are left running.
   async stopAll(timeoutMs = 10_000): Promise<number> {
+    if (this.opts.store) {
+      await this.opts.store.close();
+      return 0;
+    }
     const live = [...this.entries.values()].filter((e) => e.state === "ready" && e.hubSessionId);
     await Promise.all(
       live.map(async (e) => {
@@ -138,7 +241,8 @@ export class SessionRegistry {
     return live.length;
   }
 
-  // Drop entries the hub has certainly ended (idle or max duration passed).
+  // Drop local entries the hub has certainly ended (idle or max duration
+  // passed). The store expires its copies on its own.
   prune() {
     const now = this.opts.now();
     for (const [k, e] of this.entries) {
@@ -151,7 +255,11 @@ export class SessionRegistry {
 
 let defaultRegistry: SessionRegistry | undefined;
 export function sessionRegistry(): SessionRegistry {
-  defaultRegistry ??= new SessionRegistry({ hubUrl: process.env.TB_HUB_URL });
+  const storeUrl = process.env.MCP_SESSION_STORE;
+  defaultRegistry ??= new SessionRegistry({
+    hubUrl: process.env.TB_HUB_URL,
+    store: storeUrl ? new RedisSessionStore(storeUrl) : undefined,
+  });
   return defaultRegistry;
 }
 
@@ -334,7 +442,15 @@ for (const el of document.querySelectorAll(sel)) {
   n += 1;
   el.setAttribute('data-tbmcp', String(n));
   const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
-  out.push({ n, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || el.getAttribute('role') || '', label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
+  const t = (el.getAttribute('type') || '').toLowerCase();
+  const isField = /^(input|textarea|select)$/i.test(el.tagName);
+  const flags = [];
+  if (el.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
+  if (el.checked || el.getAttribute('aria-checked') === 'true') flags.push('checked');
+  if (el.getAttribute('aria-expanded') === 'true') flags.push('expanded');
+  let value = null;
+  if (isField && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'button') value = t === 'password' ? (el.value ? '(hidden)' : '') : String(el.value || '').slice(0, 60);
+  out.push({ n, tag: el.tagName.toLowerCase(), type: t || el.getAttribute('role') || '', label: t === 'password' ? (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || 'password') : label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), st: flags, value });
   if (out.length >= max) break;
 }
 return { elements: out, title: document.title, url: location.href, vw: innerWidth, vh: innerHeight };
@@ -365,6 +481,10 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
     w: number;
     h: number;
     tappable: boolean;
+    input: boolean;
+    secure: boolean;
+    value?: string; // a text field's content (never for password fields)
+    locator?: { using: string; value: string };
   }[] = [];
   for (const m of xml.matchAll(/<([\w.]+)\s([^>]*?)\/?>/g)) {
     const cls = m[1];
@@ -401,14 +521,40 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
       if (/^(Window|Application|Other)$/.test(t)) continue;
     }
     if (!(w > 1 && h > 1)) continue;
+    const input = INPUT_TAG.test(cls) || INPUT_TAG.test(a.type ?? "");
+    const secure =
+      platform === "android" ? a.password === "true" : /SecureTextField$/.test(a.type || cls);
+    let locator: { using: string; value: string } | undefined;
+    if (platform === "android") {
+      // UiAutomator2's "id" adds the app package to a bare id, so a bare
+      // resource-id (React Native testID) is only found with an exact
+      // UiSelector. The accessibility id is the simplest when there is one.
+      const rid = a["resource-id"];
+      if (a["content-desc"]) locator = { using: "accessibility id", value: a["content-desc"] };
+      else if (rid && rid.includes(":id/")) locator = { using: "id", value: rid };
+      else if (rid)
+        locator = {
+          using: "-android uiautomator",
+          value: `new UiSelector().resourceId(${JSON.stringify(rid)})`,
+        };
+    } else if (a.name) {
+      locator = { using: "accessibility id", value: a.name };
+    }
+    // Android puts a field's content in text (so it is the label); XCUITest
+    // labels a field by its accessibility name and keeps the content in value.
+    const value = !input || secure ? undefined : platform === "android" ? a.text : a.value;
     out.push({
       cls: cls.replace(/^android\.widget\.|^XCUIElementType/, ""),
-      label: label.slice(0, 80),
+      value: value === undefined ? undefined : value.slice(0, 80),
+      label: secure ? "(password field)" : label.slice(0, 80),
       x,
       y,
       w,
       h,
       tappable,
+      input,
+      secure,
+      locator,
     });
   }
   return out;
@@ -427,7 +573,7 @@ export function addSessionTools(
   async function ready(handle: string): Promise<{ e: Entry; hub: HubClient; id: string }> {
     const p = need();
     registry.prune();
-    const e = registry.get(handle, p.sub);
+    const e = await registry.get(handle, p.sub, p.auth);
     if (!e) {
       throw new Error(
         "Unknown sessionId. It may have ended after 5 idle minutes; start a new session with startSession."
@@ -439,7 +585,7 @@ export function addSessionTools(
     if (e.state === "failed") throw new Error(`The session could not start: ${e.error}`);
     if (e.state === "stopped" || !e.hubSessionId) throw new Error("This session has been stopped.");
     e.lastUsed = registry.opts.now();
-    return { e, hub: registry.client(e.auth), id: e.hubSessionId };
+    return { e, hub: registry.client(p.auth), id: e.hubSessionId };
   }
 
   async function screenshotContent(e: Entry, hub: HubClient, id: string, caption: string) {
@@ -493,6 +639,7 @@ export function addSessionTools(
       }
       if (t.webId === undefined && t.x === undefined)
         throw new Error("That element has no position.");
+      if (e.kind === "native") return refindNative(hub, id, e, t);
       return t;
     }
     if (args.using && args.value) {
@@ -546,6 +693,55 @@ export function addSessionTools(
     throw new Error(
       "Give an elementId, a locator (using + value), or x and y from the last screenshot."
     );
+  }
+
+  // A native element id is a promise about the screen at listing time. Find
+  // the element again: by its locator when it has one (closest match to where
+  // it was), else by class, label and position in the current page source.
+  async function refindNative(
+    hub: HubClient,
+    id: string,
+    e: Entry,
+    t: ElementTarget
+  ): Promise<ElementTarget> {
+    // Taps on native elements stay coordinate taps (XCUITest wrappers share
+    // the field's accessibility id); only the position is refreshed.
+    if (t.locator) {
+      const found = ((await hub.request("POST", hub.s(id, "/elements"), t.locator)) ?? []) as any[];
+      const ids = found
+        .map(elementId)
+        .filter((x): x is string => Boolean(x))
+        .slice(0, 5);
+      let best: { x: number; y: number; d: number } | undefined;
+      for (const candidate of ids) {
+        const r = await hub
+          .request("GET", hub.s(id, `/element/${candidate}/rect`))
+          .catch(() => null);
+        if (!r || !(r.width > 0) || !(r.height > 0)) continue;
+        const x = Math.round(r.x + r.width / 2);
+        const y = Math.round(r.y + r.height / 2);
+        const d = Math.hypot(x - (t.x ?? 0), y - (t.y ?? 0));
+        if (!best || d < best.d) best = { x, y, d };
+      }
+      if (!best) throw new Error(STALE_ELEMENT);
+      return { ...t, x: best.x, y: best.y };
+    }
+    const xml = String(await hub.request("GET", hub.s(id, "/source")));
+    const peers = nativeElements(xml, e.platform as "android" | "ios")
+      .slice(0, MAX_ELEMENTS)
+      .filter((el) => el.cls === t.cls && (t.input || (el.label || el.cls) === t.label));
+    // Same number of such elements as when listed: take the same one, wherever
+    // it is now. Otherwise only an element still at the same spot will do.
+    const same =
+      t.peers !== undefined && peers.length === t.peers && t.ordinal !== undefined
+        ? peers[t.ordinal]
+        : peers.find(
+            (el) =>
+              Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
+              Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
+          );
+    if (!same) throw new Error(STALE_ELEMENT);
+    return { ...t, x: Math.round(same.x + same.w / 2), y: Math.round(same.y + same.h / 2) };
   }
 
   async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
@@ -628,11 +824,6 @@ export function addSessionTools(
     handler: async (args: any) => {
       const p = need();
       registry.prune();
-      if (registry.activeFor(p.sub).length >= registry.opts.maxSessionsPerUser) {
-        return fail(
-          `You already have ${registry.opts.maxSessionsPerUser} sessions open through this connector. Stop one with stopSession first.`
-        );
-      }
       let built;
       try {
         built = buildCapabilities(args);
@@ -654,7 +845,17 @@ export function addSessionTools(
         elements: new Map(),
         description: describeTarget({ ...args, browserName: built.caps.browserName }),
       };
-      registry.add(e);
+      const full = await registry.withOwnerLock(p.sub, async () => {
+        if ((await registry.activeFor(p.sub)).length >= registry.opts.maxSessionsPerUser)
+          return true;
+        await registry.add(e);
+        return false;
+      });
+      if (full) {
+        return fail(
+          `You already have ${registry.opts.maxSessionsPerUser} sessions open through this connector. Stop one with stopSession first.`
+        );
+      }
       const hub = registry.client(p.auth);
       e.pending = (async () => {
         try {
@@ -676,17 +877,27 @@ export function addSessionTools(
           } else {
             e.state = "failed";
             e.error = hubMessage(err);
+            // The hub queues a request until a matching device is free; a
+            // timeout almost always means every device of that model was in
+            // use or still being cleaned (real devices take ~10 minutes).
+            if (err instanceof HubError && err.status === 504) {
+              e.error +=
+                " No matching device became free in that time: every one was in use or still being reset after an earlier session (real devices need about 10 minutes). Try another model or OS version (getDevices lists them), an emulator/simulator, or try again later.";
+            }
           }
         } finally {
           e.lastUsed = registry.opts.now();
+          await registry.save(e).catch((err) => {
+            logger.warn(`session store: saving a started session failed: ${err?.message ?? err}`);
+          });
         }
       })();
       await Promise.race([e.pending, new Promise((r) => setTimeout(r, registry.opts.startWaitMs))]);
-      return statusResult(e);
+      return statusResult(e, p.auth);
     },
   };
 
-  async function statusResult(e: Entry) {
+  async function statusResult(e: Entry, auth: HubAuth) {
     if (e.state === "starting") {
       const s = Math.round((registry.opts.now() - e.startedAt) / 1000);
       return text(
@@ -703,7 +914,7 @@ export function addSessionTools(
       return fail(`The session could not start (${e.description}): ${e.error}`);
     if (e.state === "stopped")
       return text(JSON.stringify({ sessionId: e.handle, status: "stopped" }));
-    const hub = registry.client(e.auth);
+    const hub = registry.client(auth);
     const info = {
       sessionId: e.handle,
       status: "ready",
@@ -728,12 +939,20 @@ export function addSessionTools(
     schema: { sessionId: handleArg },
     handler: async (args: any) => {
       const p = need();
-      const e = registry.get(args.sessionId, p.sub);
+      let e = await registry.get(args.sessionId, p.sub, p.auth);
       if (!e) return fail("Unknown sessionId. Start a session with startSession.");
       if (e.state === "starting" && e.pending) {
         await Promise.race([e.pending, new Promise((r) => setTimeout(r, 25_000))]);
+      } else if (e.state === "starting") {
+        // Another server process is starting it: watch the store.
+        const until = Date.now() + 25_000;
+        while (e?.state === "starting" && !e.pending && Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 500));
+          e = await registry.get(args.sessionId, p.sub, p.auth);
+        }
+        if (!e) return fail("Unknown sessionId. Start a session with startSession.");
       }
-      return statusResult(e);
+      return statusResult(e, p.auth);
     },
   };
 
@@ -751,8 +970,14 @@ export function addSessionTools(
   tools.getSessionElements = {
     name: "getSessionElements",
     description:
-      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText. Ids are only valid until the next getSessionElements or findElements call.",
-    schema: { sessionId: handleArg },
+      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements or findElements call; using one after the screen changed is refused rather than tapping the wrong thing.",
+    schema: {
+      sessionId: handleArg,
+      query: z
+        .string()
+        .optional()
+        .describe("Only list elements whose text, tag or type contains this (case-insensitive)."),
+    },
     handler: async (args: any) => {
       const { e, hub, id } = await ready(args.sessionId);
       e.elements.clear();
@@ -760,16 +985,31 @@ export function addSessionTools(
       if (e.kind === "native") {
         const xml = String(await hub.request("GET", hub.s(id, "/source")));
         const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
+        const peerKey = (el: (typeof els)[number]) =>
+          el.input ? el.cls : `${el.cls}\u0000${el.label}`;
+        const peerCount = new Map<string, number>();
+        for (const el of els) peerCount.set(peerKey(el), (peerCount.get(peerKey(el)) ?? 0) + 1);
+        const seen = new Map<string, number>();
         els.forEach((el, i) => {
           const key = `e${i + 1}`;
+          const ordinal = seen.get(peerKey(el)) ?? 0;
+          seen.set(peerKey(el), ordinal + 1);
           e.elements.set(key, {
             x: Math.round(el.x + el.w / 2),
             y: Math.round(el.y + el.h / 2),
             label: el.label || el.cls,
+            locator: el.locator,
+            cls: el.cls,
+            input: el.input,
+            ordinal,
+            peers: peerCount.get(peerKey(el)),
           });
-          lines.push(
-            `${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${el.label || "(no label)"}`
-          );
+          const shown = el.secure ? "(password field)" : el.label || "(no label)";
+          const value =
+            el.input && !el.secure && el.value !== undefined && el.value !== el.label
+              ? ` value "${el.value}"`
+              : "";
+          lines.push(`${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${shown}${value}`);
         });
       } else {
         const page = await hub.request("POST", hub.s(id, "/execute/sync"), {
@@ -791,14 +1031,27 @@ export function addSessionTools(
             y: el.y,
             label: el.label || el.tag,
           });
+          const st = [
+            ...(Array.isArray(el.st) ? el.st : []),
+            ...(typeof el.value === "string" && el.value !== "" ? [`value "${el.value}"`] : []),
+          ];
           lines.push(
-            `${key} ${el.tag}${el.type ? `[${el.type}]` : ""}: ${el.label || "(no label)"}`
+            `${key} ${el.tag}${el.type ? `[${el.type}]` : ""}: ${el.label || "(no label)"}${st.length ? ` (${st.join(", ")})` : ""}`
           );
         }
       }
       if (lines.length === 0 || (e.kind !== "native" && lines.length === 1))
         lines.push("No visible elements found; use a screenshot and x/y.");
-      return text(fenceUntrusted(lines.join("\n"), e.kind === "native" ? "app" : "page"));
+      let shown = lines;
+      if (args.query) {
+        const q = String(args.query).toLowerCase();
+        const head = e.kind === "native" ? [] : lines.slice(0, 1);
+        const body = (e.kind === "native" ? lines : lines.slice(1)).filter((l) =>
+          l.toLowerCase().includes(q)
+        );
+        shown = [...head, ...(body.length ? body : [`No element matches "${args.query}".`])];
+      }
+      return text(fenceUntrusted(shown.join("\n"), e.kind === "native" ? "app" : "page"));
     },
   };
 
@@ -1145,19 +1398,20 @@ export function addSessionTools(
     schema: { sessionId: handleArg },
     handler: async (args: any) => {
       const p = need();
-      const e = registry.get(args.sessionId, p.sub);
+      const e = await registry.get(args.sessionId, p.sub, p.auth);
       if (!e) return fail("Unknown sessionId.");
       if (e.state === "starting" && e.pending) await e.pending.catch(() => null);
       if (e.hubSessionId && e.state === "ready") {
         try {
           await registry
-            .client(e.auth)
+            .client(p.auth)
             .request("DELETE", `/session/${encodeURIComponent(e.hubSessionId)}`);
         } catch {
           // Already gone on the hub (idle timeout): still mark it stopped.
         }
       }
       e.state = "stopped";
+      await registry.save(e);
       return text(
         e.hubSessionId
           ? `Session stopped. Video and logs: ${testUrl(e.hubSessionId)}`
@@ -1170,12 +1424,28 @@ export function addSessionTools(
   for (const t of Object.values(tools)) {
     const inner = t.handler;
     t.handler = async (args: any) => {
+      // Element ids, screenshot scale and last use go back to the store.
+      const persist = async () => {
+        if (!registry.shared || !principal || !args?.sessionId || t.name === "startSession") return;
+        await registry.save(registry.local(args.sessionId, principal.sub)).catch(() => null);
+      };
       try {
-        return await inner(args);
+        const out = await inner(args);
+        await persist();
+        return out;
       } catch (err) {
+        if (
+          err instanceof HubError &&
+          (err.error === "stale element reference" || /stale element/i.test(err.message))
+        ) {
+          return fail(STALE_ELEMENT);
+        }
         if (isEndedSession(err) && principal) {
-          const e = registry.get(args?.sessionId, principal.sub);
-          if (e) e.state = "stopped";
+          const e = await registry.get(args?.sessionId, principal.sub).catch(() => undefined);
+          if (e) {
+            e.state = "stopped";
+            await registry.save(e).catch(() => null);
+          }
           return fail(
             "This session has ended: TestingBot closes a session after 5 idle minutes or 30 minutes in total. Start a new one with startSession."
           );
