@@ -26,3 +26,18 @@ jobs:
         run: npm run version:check
       - name: Run tests
         run: npm test
+  e2e:
+    # The hosted server end to end: real HTTP, fake auth/API/Appium backends and
+    # real chromedriver + Chrome (preinstalled on ubuntu-latest, $CHROMEWEBDRIVER).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - name: Check chromedriver
+        run: '"$CHROMEWEBDRIVER/chromedriver" --version && google-chrome --version'
+      - name: Run e2e harness
+        run: npm run test:e2e

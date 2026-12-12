@@ -1,5 +1,6 @@
 import logger from "./lib/logger.js";
-import { createHostedApp } from "./hosted/http-app.js";
+import { DEFAULT_ALLOWED_ORIGINS, createHostedApp } from "./hosted/http-app.js";
+import { sessionRegistry } from "./hosted/session-tools.js";
 import { Introspector } from "./hosted/introspection.js";
 
 // Hosted mode entry: `testingbot-mcp-server --http [--port 3100]`.
@@ -12,6 +13,9 @@ import { Introspector } from "./hosted/introspection.js";
 //   OAUTH_INTROSPECT_SECRET shared secret (oauth.introspect_secret in Rails)
 //   MCP_ALLOWED_HOSTS      comma list, default: the host of MCP_PUBLIC_URL
 //   MCP_HOSTED_DESTRUCTIVE_TOOLS=1  also offer the delete* tools
+//   TB_HUB_URL             WebDriver hub for startSession (default https://hub.testingbot.com/wd/hub)
+//   MCP_DEV_HUB_BASIC_AUTH key:secret for the hub, local development only (localhost resource URL)
+//   MCP_ALLOWED_ORIGINS    extra browser origins allowed on /mcp (chatgpt.com, claude.ai and claude.com always are)
 export async function startHttp(argv: string[] = process.argv): Promise<void> {
   const portIdx = argv.indexOf("--port");
   const port = Number(portIdx >= 0 ? argv[portIdx + 1] : (process.env.PORT ?? 3100));
@@ -40,6 +44,14 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
       .map((h) => h.trim())
       .filter(Boolean),
     documentationUrl: "https://testingbot.com/support/ai/mcp/remote",
+    devHubBasicAuth: process.env.MCP_DEV_HUB_BASIC_AUTH,
+    allowedOrigins: [
+      ...DEFAULT_ALLOWED_ORIGINS,
+      ...(process.env.MCP_ALLOWED_ORIGINS ?? "")
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean),
+    ],
   });
 
   const server = app.listen(port, bind, () => {
@@ -49,7 +61,12 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
   // Drain on SIGTERM: stop accepting, let in-flight calls (max 60 s) finish.
   const shutdown = (signal: string) => {
     logger.info({ signal }, "Shutting down hosted MCP server");
-    server.close(() => process.exit(0));
+    server.close(() => {
+      void sessionRegistry()
+        .stopAll()
+        .then((n) => logger.info({ stopped: n }, "Stopped open device sessions"))
+        .finally(() => process.exit(0));
+    });
     setTimeout(() => process.exit(0), 65_000).unref();
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));

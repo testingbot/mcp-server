@@ -1,0 +1,51 @@
+# Tests
+
+Three tiers, cheapest first.
+
+| Tier | Command | What runs | Time |
+|---|---|---|---|
+| Unit | `npm test` | Each module on its own, with fake `fetch` | ~5 s |
+| End to end | `npm run test:e2e` | The real hosted server over HTTP against fakes and a real Chrome (below) | ~10 s |
+| Live | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
+
+## End-to-end harness (`tests/harness`, `tests/e2e`)
+
+`startHarness()` boots, on ephemeral ports:
+
+- **The hosted server itself.** The Express app, the real `Introspector`, `RateLimiter`, `SessionRegistry` and `HubClient`, with nothing mocked in-process.
+- **`fake-backends.ts`.** A stand-in for testingbot.com's RFC 7662 introspection endpoint and for api.testingbot.com.
+  - Introspection checks the shared secret and `Host`, and can be switched to `down` or `garbage`.
+  - Both record every request, so tests can assert what was sent and what must never be sent.
+- **`hub.ts`, the TestingBot hub.**
+  - Browser sessions are proxied to a real chromedriver and headless Chrome. Mobile browsers use Chrome's phone emulation.
+  - Native-app sessions are served by a stateful fake Appium driver: a two-field calculator with UiAutomator2 / XCUITest page source. It reproduces the real XCUITest quirks:
+    - `clear` changes nothing;
+    - an `Other` wrapper shares the field's accessibility id and is listed first.
+  - Fault switches: start delay, start failure, a session the hub ended, and the hub being unreachable.
+- **`fixture-site.ts`.** Pages for the cases that matter: a hidden duplicate link, a form, a button at a fixed position, a long page, 400 buttons, a slow page, and a page with hostile text.
+
+Tests talk to the server with the MCP SDK client (`h.connect(token)`), or with raw HTTP for protocol edges (`h.raw(body, headers)`). `h.token(sub, {...})` issues a token with any scope, audience, expiry or active state.
+
+The browser suites need a chromedriver that matches the local Chrome. They skip without one.
+
+- Set `CHROMEDRIVER=/path/to/chromedriver`, or have one on `PATH`.
+- In CI, GitHub's ubuntu runners provide `$CHROMEWEBDRIVER`.
+- Locally: `npx @puppeteer/browsers install chromedriver@<your Chrome version>`.
+
+The harness found these on its first runs, so keep the real chromedriver in the loop:
+
+- the wrong W3C element key;
+- the introspection `Host` header dropped by `fetch`;
+- `id` locators that W3C drivers reject.
+
+## Live tier (`tests/live`)
+
+Runs the matrix from the PR against real devices:
+
+- Windows 11 Chrome;
+- Android Chrome and a native app;
+- iOS Safari and a native app.
+
+It authenticates with the dev-only `key:secret` path, which is refused unless the resource URL is on localhost, until the hub accepts OAuth bearers in production.
+
+Override the devices with `TB_LIVE_ANDROID`, `TB_LIVE_ANDROID_APP_DEVICE`, `TB_LIVE_IOS` and `TB_LIVE_IOS_VERSION`. Pick cases with `TB_LIVE_ONLY=desktop,ios-app`.

@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import logger from "../lib/logger.js";
 import { createBearerApi } from "./bearer-api.js";
 import { createHostedMcpServer } from "./hosted-server.js";
+import { Principal, SessionRegistry } from "./session-tools.js";
 import { Introspector, TokenInfo, tokenDigest } from "./introspection.js";
 import { RateLimiter } from "./rate-limit.js";
 import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy.js";
@@ -32,10 +33,22 @@ export interface HostedAppOptions {
   allowedHosts: string[]; // Host header allowlist (DNS rebinding)
   documentationUrl?: string;
   rateLimiter?: RateLimiter;
+  // Per client IP, before any token work: unauthenticated floods and random
+  // bearers must not turn into introspection calls.
+  ipRateLimiter?: RateLimiter;
+  // Browser origins allowed to call the endpoint. Requests without Origin
+  // (server-side clients: ChatGPT, Claude) are not affected.
+  allowedOrigins?: string[];
   policies?: Record<string, HostedToolPolicy>;
   toolTimeoutMs?: number;
   // Test seam: build the API client for a token.
   apiFactory?: (token: string | null, apiBase: string) => any;
+  // Interactive sessions (session-tools.ts); default: the process-wide one.
+  sessionRegistry?: SessionRegistry;
+  // Local development only: start hub sessions with these "key:secret"
+  // credentials instead of the caller's bearer, for a hub that does not accept
+  // OAuth tokens yet. Refused unless the resource URL is on localhost.
+  devHubBasicAuth?: string;
 }
 
 const SCOPE_RANK: Record<HostedScope, number> = { public: 0, "mcp:read": 1, "mcp:write": 2 };
@@ -59,6 +72,23 @@ export function requiredScope(
   return needed;
 }
 
+// Rate-limit weight of a request: the sum over its tool calls.
+export function requestCost(body: unknown, policies: Record<string, HostedToolPolicy>): number {
+  const messages: JsonRpcMessage[] = Array.isArray(body) ? body : [body as JsonRpcMessage];
+  let cost = 0;
+  for (const m of messages) {
+    if (!m || typeof m !== "object" || m.method !== "tools/call") continue;
+    cost += policies[String(m.params?.name ?? "")]?.cost ?? 1;
+  }
+  return Math.max(1, cost);
+}
+
+export const DEFAULT_ALLOWED_ORIGINS = [
+  "https://chatgpt.com",
+  "https://claude.ai",
+  "https://claude.com",
+];
+
 export function protectedResourceMetadataUrl(resourceUrl: string): string {
   const u = new URL(resourceUrl);
   return `${u.origin}/.well-known/oauth-protected-resource${u.pathname === "/" ? "" : u.pathname}`;
@@ -68,6 +98,19 @@ export function createHostedApp(opts: HostedAppOptions) {
   const app = express();
   const policies = opts.policies ?? hostedToolPolicies();
   const limiter = opts.rateLimiter ?? new RateLimiter();
+  const ipLimiter = opts.ipRateLimiter ?? new RateLimiter(600, 60_000);
+  const allowedOrigins = new Set(
+    [...(opts.allowedOrigins ?? DEFAULT_ALLOWED_ORIGINS), new URL(opts.resourceUrl).origin].map(
+      (o) => o.toLowerCase().replace(/\/+$/, "")
+    )
+  );
+  const devHubAuth = opts.devHubBasicAuth || undefined;
+  if (
+    devHubAuth &&
+    !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(opts.resourceUrl).hostname)
+  ) {
+    throw new Error("devHubBasicAuth is for local development only (resource URL on localhost).");
+  }
   const apiFactory = opts.apiFactory ?? createBearerApi;
   const prmUrl = protectedResourceMetadataUrl(opts.resourceUrl);
   const allowedHosts = new Set(opts.allowedHosts.map((h) => h.toLowerCase()));
@@ -123,6 +166,29 @@ export function createHostedApp(opts: HostedAppOptions) {
 
   const mcpPath = new URL(opts.resourceUrl).pathname || "/mcp";
 
+  // Origin check (MCP transport spec): a page in someone's browser must not
+  // reach the endpoint, whatever it holds.
+  app.use(mcpPath, (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigins.has(String(origin).toLowerCase())) {
+      logger.warn({ origin: String(origin).slice(0, 100) }, "origin refused");
+      res.status(403).json({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32000, message: "Origin not allowed." },
+      });
+      return;
+    }
+    if (req.method === "POST" && !ipLimiter.take(`ip:${req.ip}`)) {
+      res.setHeader("Retry-After", "30");
+      res
+        .status(429)
+        .json({ jsonrpc: "2.0", id: null, error: { code: -32029, message: "Too many requests." } });
+      return;
+    }
+    next();
+  });
+
   app.get(mcpPath, methodNotAllowed);
   app.delete(mcpPath, methodNotAllowed);
 
@@ -176,7 +242,7 @@ export function createHostedApp(opts: HostedAppOptions) {
     const tokenPrefix = token ? tokenDigest(token).slice(0, 12) : null;
     if (info && needed !== "public") {
       const bucket = `${info.sub}:${info.client_id}`;
-      if (!limiter.take(bucket)) {
+      if (!limiter.take(bucket, requestCost(req.body, policies))) {
         res.setHeader("Retry-After", "30");
         res.status(429).json(rpcError(req.body, -32029, "Too many tool calls; slow down."));
         return;
@@ -184,6 +250,13 @@ export function createHostedApp(opts: HostedAppOptions) {
     }
 
     const api = apiFactory(info ? token : null, opts.apiBase);
+    const principal: Principal | null =
+      info?.sub && token
+        ? {
+            sub: String(info.sub),
+            auth: devHubAuth ? { basic: devHubAuth } : { bearer: token },
+          }
+        : null;
     const server = createHostedMcpServer({
       api,
       config: {
@@ -193,6 +266,8 @@ export function createHostedApp(opts: HostedAppOptions) {
         "api-base": opts.apiBase,
       },
       policies,
+      principal,
+      registry: opts.sessionRegistry,
       timeoutMs: opts.toolTimeoutMs,
       onToolCall: (tool, ms, isError) =>
         logger.info(
@@ -222,8 +297,9 @@ export function createHostedApp(opts: HostedAppOptions) {
       logger.info(
         {
           requestId,
-          clientInfo: first.params?.clientInfo,
-          protocolVersion: first.params?.protocolVersion,
+          client: String(first.params?.clientInfo?.name ?? "").slice(0, 80),
+          clientVersion: String(first.params?.clientInfo?.version ?? "").slice(0, 40),
+          protocolVersion: String(first.params?.protocolVersion ?? "").slice(0, 20),
         },
         "initialize"
       );
