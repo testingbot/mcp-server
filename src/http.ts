@@ -1,6 +1,8 @@
 import logger from "./lib/logger.js";
 import { DEFAULT_ALLOWED_ORIGINS, createHostedApp } from "./hosted/http-app.js";
 import { sessionRegistry } from "./hosted/session-tools.js";
+import { TokenExchanger } from "./hosted/token-exchange.js";
+import { UsageReporter, startUsageEvent } from "./hosted/usage-reporter.js";
 import { Introspector } from "./hosted/introspection.js";
 
 // Hosted mode entry: `testingbot-mcp-server --http [--port 3100]`.
@@ -19,6 +21,11 @@ import { Introspector } from "./hosted/introspection.js";
 //   MCP_SESSION_STORE      redis://… to share device-session handles between processes and keep them
 //                          across restarts (no credentials are stored); in memory when unset, and then a
 //                          shutdown stops the open sessions
+//   MCP_TOKEN_EXCHANGE=1   exchange each client token for a 5-minute API token (RFC 8693) and use only
+//                          that upstream; needs the web app's token-exchange grant (TB-1478)
+//   OAUTH_TOKEN_URL        token endpoint for the exchange (default: OAUTH_INTROSPECT_URL with /token)
+//   MCP_USAGE_URL          where usage numbers go (default: OAUTH_INTROSPECT_URL with /mcp_usage);
+//                          MCP_USAGE_DISABLED=1 turns them off
 export async function startHttp(argv: string[] = process.argv): Promise<void> {
   const portIdx = argv.indexOf("--port");
   const port = Number(portIdx >= 0 ? argv[portIdx + 1] : (process.env.PORT ?? 3100));
@@ -33,7 +40,31 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
     );
   }
 
+  const hostHeader = process.env.OAUTH_INTROSPECT_HOST;
+  const sibling = (path: string) => introspectUrl.replace(/\/introspect\/?$/, `/${path}`);
+  const tokenExchanger =
+    process.env.MCP_TOKEN_EXCHANGE === "1"
+      ? new TokenExchanger({
+          url: process.env.OAUTH_TOKEN_URL ?? sibling("token"),
+          secret: introspectSecret,
+          hostHeader,
+        })
+      : undefined;
+  const usage =
+    process.env.MCP_USAGE_DISABLED === "1"
+      ? undefined
+      : new UsageReporter({
+          url: process.env.MCP_USAGE_URL ?? sibling("mcp_usage"),
+          secret: introspectSecret,
+          hostHeader,
+        });
+  if (usage) {
+    sessionRegistry().opts.onStart = (ev) => usage.record(startUsageEvent(ev));
+  }
+
   const app = createHostedApp({
+    tokenExchanger,
+    usage,
     resourceUrl,
     issuer: process.env.OAUTH_ISSUER ?? "https://testingbot.com",
     apiBase: process.env.TB_API_BASE ?? "https://api.testingbot.com",
@@ -68,6 +99,7 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
       void sessionRegistry()
         .stopAll()
         .then((n) => logger.info({ stopped: n }, "Stopped open device sessions"))
+        .then(() => usage?.close())
         .finally(() => process.exit(0));
     });
     setTimeout(() => process.exit(0), 65_000).unref();

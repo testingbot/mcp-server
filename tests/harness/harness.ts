@@ -10,6 +10,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createHostedApp } from "../../src/hosted/http-app.js";
 import { Introspector } from "../../src/hosted/introspection.js";
 import { RateLimiter } from "../../src/hosted/rate-limit.js";
+import { TokenExchanger } from "../../src/hosted/token-exchange.js";
+import { UsageReporter, startUsageEvent } from "../../src/hosted/usage-reporter.js";
 import { SessionRegistry, type SessionToolsOptions } from "../../src/hosted/session-tools.js";
 import { startFakeApi, startFakeAuthz, type FakeToken } from "./fake-backends.js";
 import { startChromedriver, startHub } from "./hub.js";
@@ -37,6 +39,8 @@ export interface HarnessOptions {
   registry?: Partial<SessionToolsOptions>;
   rateLimit?: { capacity: number; perMs: number };
   introspectTtlMs?: number;
+  exchange?: boolean; // RFC 8693 token exchange against the fake authz
+  usage?: boolean; // usage numbers to the fake authz (flushed every 50 ms)
 }
 
 export async function startHarness(opts: HarnessOptions = {}) {
@@ -65,6 +69,20 @@ export async function startHarness(opts: HarnessOptions = {}) {
       ttlMs: opts.introspectTtlMs ?? 60_000,
     });
   const introspector = introspectorFor();
+  const tokenExchanger = opts.exchange
+    ? new TokenExchanger({ url: authz.tokenUrl, secret: INTROSPECT_SECRET, hostHeader: AUTHZ_HOST })
+    : undefined;
+  const usage = opts.usage
+    ? new UsageReporter({
+        url: authz.usageUrl,
+        secret: INTROSPECT_SECRET,
+        hostHeader: AUTHZ_HOST,
+        flushMs: 50,
+      })
+    : undefined;
+  if (usage) {
+    registry.opts.onStart = (ev) => usage.record(startUsageEvent(ev));
+  }
   const app = createHostedApp({
     resourceUrl,
     issuer: "http://testingbot.test",
@@ -75,6 +93,8 @@ export async function startHarness(opts: HarnessOptions = {}) {
     rateLimiter: opts.rateLimit
       ? new RateLimiter(opts.rateLimit.capacity, opts.rateLimit.perMs)
       : undefined,
+    tokenExchanger,
+    usage,
   });
   server.on("request", app);
 
@@ -161,11 +181,14 @@ export async function startHarness(opts: HarnessOptions = {}) {
     api,
     hub,
     registry,
+    tokenExchanger,
+    usage,
     token,
     connect,
     raw,
     async close() {
       for (const c of clients) await c.close().catch(() => null);
+      await usage?.close();
       for (const srv of extraServers) {
         srv.closeAllConnections();
         srv.close();

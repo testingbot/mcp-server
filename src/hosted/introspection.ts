@@ -31,7 +31,7 @@ export interface IntrospectorOptions {
 
 // fetch() treats Host as a forbidden header and silently sends the URL's own
 // host instead, so Rails would not route the request. undici.request keeps it.
-const introspectFetch = (async (url: string, init: any) => {
+export const introspectFetch = (async (url: string, init: any) => {
   const res = await request(url, {
     method: init.method,
     headers: init.headers,

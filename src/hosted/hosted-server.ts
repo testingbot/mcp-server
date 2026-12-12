@@ -136,7 +136,7 @@ export function createHostedMcpServer(opts: {
   principal?: Principal | null;
   registry?: SessionRegistry;
   timeoutMs?: number;
-  onToolCall?: (name: string, ms: number, isError: boolean) => void;
+  onToolCall?: (name: string, ms: number, isError: boolean, args: Record<string, any>) => void;
 }): McpServer {
   const tools = buildHostedTools(
     opts.api,
@@ -169,7 +169,12 @@ export function createHostedMcpServer(opts: {
     } catch (error) {
       result = errorResult(error instanceof Error ? error.message : String(error));
     }
-    opts.onToolCall?.(name, Date.now() - started, Boolean(result?.isError));
+    opts.onToolCall?.(
+      name,
+      Date.now() - started,
+      Boolean(result?.isError),
+      (request.params.arguments ?? {}) as Record<string, any>
+    );
     return result;
   });
 
