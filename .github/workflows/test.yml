@@ -26,6 +26,8 @@ jobs:
         run: npm run version:check
       - name: Run tests
         run: npm test
+      - name: Type-check src, tests, sandbox and evals
+        run: npm run typecheck
   e2e:
     # The hosted server end to end: real HTTP, fake auth/API/Appium backends and
     # real chromedriver + Chrome (preinstalled on ubuntu-latest, $CHROMEWEBDRIVER).

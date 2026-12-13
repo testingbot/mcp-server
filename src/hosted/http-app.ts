@@ -55,7 +55,31 @@ export interface HostedAppOptions {
   tokenExchanger?: Pick<TokenExchanger, "exchange">;
   // Usage numbers (no arguments) for the admin page.
   usage?: Pick<UsageReporter, "record">;
+  // true: initialize, tools/list and the catalog tools answer without a token
+  // (sign-in starts at the first protected tool call; ChatGPT can then show
+  // public tools before linking). false: every request needs a token, so
+  // sign-in starts at connect, which is when most clients look for it.
+  publicDiscovery?: boolean;
+  // Local tooling only (the sandbox inspector): sees every tool call with its
+  // arguments and result. Production leaves it unset; never log what it gets.
+  observer?: (e: ToolCallObservation) => void;
 }
+
+export interface ToolCallObservation {
+  tool: string;
+  ms: number;
+  isError: boolean;
+  args: Record<string, any>;
+  result: any;
+  user?: string;
+  client?: string;
+}
+
+// The scope a 401 asks for. MCP clients request the challenge's scope first
+// (spec 2025-11-25, Scope Selection; the SDK does), so asking for read only
+// here gave every member a read-only token and a second consent page at the
+// first start/tap/type. The web app still narrows a Viewer to mcp:read.
+export const CHALLENGE_SCOPE = "mcp:read mcp:write";
 
 const SCOPE_RANK: Record<HostedScope, number> = { public: 0, "mcp:read": 1, "mcp:write": 2 };
 const BODY_LIMIT = "1mb";
@@ -200,7 +224,10 @@ export function createHostedApp(opts: HostedAppOptions) {
 
   app.post(mcpPath, express.json({ limit: BODY_LIMIT }), async (req: Request, res: Response) => {
     const requestId = crypto.randomUUID();
-    const needed = requiredScope(req.body, policies);
+    const needed: HostedScope =
+      opts.publicDiscovery === false && !req.headers.authorization
+        ? "mcp:read"
+        : requiredScope(req.body, policies);
     const header = String(req.headers.authorization ?? "");
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
 
@@ -233,6 +260,29 @@ export function createHostedApp(opts: HostedAppOptions) {
         return;
       }
       const scopes = String(info.scope ?? "").split(/\s+/);
+      // A Viewer's grant is narrowed to read by the web app whatever they
+      // approve, so signing in again (step-up) cannot help: say so as a tool
+      // error instead of a 403 that sends the client round the consent page.
+      const single = req.body && !Array.isArray(req.body) && req.body.id !== undefined;
+      if (!scopes.includes(needed) && info.tb_user_role === "viewer" && single) {
+        res.status(200).json({
+          jsonrpc: "2.0",
+          id: req.body.id,
+          result: {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text:
+                  "Your TestingBot role is Viewer: you can look at devices, tests and builds, but not start or " +
+                  "control browsers and devices. A team admin can change your role (Team settings on testingbot.com). " +
+                  "Read-only tools keep working.",
+              },
+            ],
+          },
+        });
+        return;
+      }
       if (!scopes.includes(needed)) {
         res.setHeader(
           "WWW-Authenticate",
@@ -299,7 +349,20 @@ export function createHostedApp(opts: HostedAppOptions) {
       principal,
       registry: opts.sessionRegistry,
       timeoutMs: opts.toolTimeoutMs,
-      onToolCall: (tool, ms, isError, args) => {
+      onToolCall: (tool, ms, isError, args, result) => {
+        try {
+          opts.observer?.({
+            tool,
+            ms,
+            isError,
+            args,
+            result,
+            user: info?.sub,
+            client: info?.client_id ? String(info.client_id) : undefined,
+          });
+        } catch {
+          /* an observer must not break a tool call */
+        }
         if (info?.sub)
           opts.usage?.record({
             user_id: Number(info.sub),
@@ -377,7 +440,7 @@ export function createHostedApp(opts: HostedAppOptions) {
   function unauthorized(res: Response, error: string, description: string) {
     res.setHeader(
       "WWW-Authenticate",
-      `Bearer error="${error}", error_description="${description}", resource_metadata="${prmUrl}", scope="mcp:read"`
+      `Bearer error="${error}", error_description="${description}", resource_metadata="${prmUrl}", scope="${CHALLENGE_SCOPE}"`
     );
     res.status(401).json({ error, error_description: description });
   }

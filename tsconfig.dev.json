@@ -1,0 +1,8 @@
+{
+  // Type-checks what tsconfig.json leaves out: tests, the sandbox, evals.
+  // `npm run typecheck` runs both. Nothing is emitted.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "rootDir": ".", "declaration": false, "declarationMap": false },
+  "include": ["src/**/*", "sandbox/**/*", "tests/clients/**/*", "tests/harness/**/*", "tests/e2e/**/*", "evals/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

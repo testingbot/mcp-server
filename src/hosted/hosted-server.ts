@@ -16,6 +16,7 @@ import addMaestroTools from "../tools/maestro.js";
 import addAppAutomateTools from "../tools/app-automate.js";
 import { annotationsFor, HostedToolPolicy, securitySchemesFor } from "./tool-policy.js";
 import { addSessionTools, Principal, SessionRegistry, sessionRegistry } from "./session-tools.js";
+import { checkToolArgs } from "./tool-args.js";
 
 const require = createRequire(import.meta.url);
 const packageJson = require("../../package.json");
@@ -136,7 +137,13 @@ export function createHostedMcpServer(opts: {
   principal?: Principal | null;
   registry?: SessionRegistry;
   timeoutMs?: number;
-  onToolCall?: (name: string, ms: number, isError: boolean, args: Record<string, any>) => void;
+  onToolCall?: (
+    name: string,
+    ms: number,
+    isError: boolean,
+    args: Record<string, any>,
+    result: any
+  ) => void;
 }): McpServer {
   const tools = buildHostedTools(
     opts.api,
@@ -161,11 +168,11 @@ export function createHostedMcpServer(opts: {
 
     const started = Date.now();
     let result: any;
+    const checked = checkToolArgs(name, tool.schema, request.params.arguments);
     try {
-      result = await withTimeout(
-        tool.handler(request.params.arguments || {}),
-        opts.timeoutMs ?? TOOL_TIMEOUT_MS
-      );
+      result = !checked.ok
+        ? errorResult(checked.message)
+        : await withTimeout(tool.handler(checked.data), opts.timeoutMs ?? TOOL_TIMEOUT_MS);
     } catch (error) {
       result = errorResult(error instanceof Error ? error.message : String(error));
     }
@@ -173,7 +180,8 @@ export function createHostedMcpServer(opts: {
       name,
       Date.now() - started,
       Boolean(result?.isError),
-      (request.params.arguments ?? {}) as Record<string, any>
+      (request.params.arguments ?? {}) as Record<string, any>,
+      result
     );
     return result;
   });

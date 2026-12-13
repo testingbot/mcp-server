@@ -994,6 +994,12 @@ The bundle is unsigned. To sign for distribution, run `mcpb sign --self-signed` 
 process, such as claude.ai and ChatGPT. It is what will run at `https://mcp.testingbot.com/mcp`;
 stdio mode is unchanged.
 
+To work on it locally, `npm run sandbox` starts the hosted server with a development
+OAuth server, a fake hub (real Chrome, simulated apps) and a live inspector, and prints how to
+connect Claude Code, Codex, VS Code, Cursor or the MCP Inspector. See
+[sandbox/README.md](sandbox/README.md). Client compatibility (ChatGPT, Claude, Gemini, Codex,
+VS Code, Cursor, Perplexity, Mistral) and its tests: [tests/clients/README.md](tests/clients/README.md).
+
 - Sign-in is OAuth 2.1 + PKCE against `https://testingbot.com` (the authorization server).
   The client sends `Authorization: Bearer <token>`; this server validates it through the
   authorization server's introspection endpoint (cached 60 s) and forwards it to the
