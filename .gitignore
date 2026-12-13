@@ -35,3 +35,4 @@ coverage/
 *.mcpb
 /zed/target/
 evals/results/
+test-results/

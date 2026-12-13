@@ -1,12 +1,13 @@
 # Tests
 
-Three tiers, cheapest first.
+Tiers, cheapest first. To try the server by hand, `npm run sandbox` (see `sandbox/README.md`).
 
 | Tier       | Command                                            | What runs                                                                    | Time     |
 | ---------- | -------------------------------------------------- | ---------------------------------------------------------------------------- | -------- |
 | Unit       | `npm test`                                         | Each module on its own, with fake `fetch`                                    | ~5 s     |
-| End to end | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below)     | ~10 s    |
+| End to end | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below), plus sign-in for every client profile with the MCP SDK's OAuth client | ~1 min   |
 | Live       | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
+| Real AI clients | `npm run test:clients` | Codex (OpenAI), Claude Code and Antigravity (Gemini) do the same tasks against the sandbox; recorded to video. Uses your model accounts. See `tests/clients/README.md` | 5-15 min |
 
 ## End-to-end harness (`tests/harness`, `tests/e2e`)
 
