@@ -165,7 +165,9 @@ describe("Maestro Tools", () => {
     });
 
     it("passes companion app urls as top-level otherApps", async () => {
-      fetchMock.mockResolvedValueOnce(jsonResponse({ success: true, id: 42, runs: [{ id: 104 }] }));
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ success: true, id: 42, runs: [{ id: 104 }] })
+      );
 
       const tools = addMaestroTools(serverMock, {}, configMock);
       const result = await tools.runMaestroTest.handler({
@@ -204,9 +206,7 @@ describe("Maestro Tools", () => {
     });
 
     it("surfaces API errors returned in a 200 body", async () => {
-      fetchMock.mockResolvedValueOnce(
-        jsonResponse({ success: false, errors: ["No devices available"] })
-      );
+      fetchMock.mockResolvedValueOnce(jsonResponse({ success: false, errors: ["No devices available"] }));
 
       const tools = addMaestroTools(serverMock, {}, configMock);
       const result = await tools.runMaestroTest.handler({ projectId: 42, platformName: "Android" });
@@ -270,15 +270,9 @@ describe("Maestro Tools", () => {
     it("returns run outcome and the junit report", async () => {
       fetchMock
         .mockResolvedValueOnce(
-          jsonResponse({
-            success: 1,
-            completed: true,
-            id: 101,
-            status: "DONE",
-            flows: [{ id: 1, name: "login", status: "DONE" }],
-          })
+          jsonResponse({ success: 1, completed: true, id: 101, status: "DONE", flows: [{ id: 1, name: "login", status: "DONE" }] })
         )
-        .mockResolvedValueOnce(new Response('<testsuite tests="1"/>', { status: 200 }));
+        .mockResolvedValueOnce(new Response("<testsuite tests=\"1\"/>", { status: 200 }));
 
       const tools = addMaestroTools(serverMock, {}, configMock);
       const result = await tools.getMaestroRunResults.handler({ projectId: 42, runId: 101 });

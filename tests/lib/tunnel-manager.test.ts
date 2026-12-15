@@ -31,11 +31,7 @@ describe("TunnelManager", () => {
     const { tunnel, reused } = await manager.start({ ...creds, tunnelIdentifier: "t1" });
     expect(reused).toBe(false);
     expect(tunnel.identifier).toBe("t1");
-    expect(launch).toHaveBeenCalledWith({
-      apiKey: "key",
-      apiSecret: "secret",
-      tunnelIdentifier: "t1",
-    });
+    expect(launch).toHaveBeenCalledWith({ apiKey: "key", apiSecret: "secret", tunnelIdentifier: "t1" });
     expect(manager.list().map((t) => t.identifier)).toEqual(["t1"]);
   });
 
@@ -48,20 +44,8 @@ describe("TunnelManager", () => {
 
   it("passes optional flags only when set", async () => {
     const { manager, launch } = managerWith();
-    await manager.start({
-      ...creds,
-      tunnelIdentifier: "t",
-      shared: true,
-      noBump: true,
-      noCache: true,
-      timeoutSeconds: 30,
-    });
-    expect((launch.mock.calls[0] as any)[0]).toMatchObject({
-      shared: true,
-      noBump: true,
-      noCache: true,
-      timeout: 30,
-    });
+    await manager.start({ ...creds, tunnelIdentifier: "t", shared: true, noBump: true, noCache: true, timeoutSeconds: 30 });
+    expect((launch.mock.calls[0] as any)[0]).toMatchObject({ shared: true, noBump: true, noCache: true, timeout: 30 });
   });
 
   it("reuses a running tunnel with the same identifier", async () => {

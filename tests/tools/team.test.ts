@@ -66,9 +66,7 @@ describe("Team Tools", () => {
       expect(result.content[0].text).toContain("VMs: 2");
       expect(result.content[0].text).toContain("Physical: 2");
       expect(result.content[0].text).toContain("**Running now**:\n- VMs: 1\n- Physical: 3");
-      expect(result.content[0].text).toContain(
-        "**Queued (waiting for a free slot)**:\n- VMs: 4\n- Physical: 0"
-      );
+      expect(result.content[0].text).toContain("**Queued (waiting for a free slot)**:\n- VMs: 4\n- Physical: 0");
     });
 
     it("prints running physical sessions even without a VM count", async () => {

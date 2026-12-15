@@ -34,15 +34,7 @@ describe("prompts", () => {
 
   it("has a skill file for every prompt", () => {
     for (const prompt of PROMPTS) {
-      const file = path.join(
-        __dirname,
-        "..",
-        "plugins",
-        "testingbot",
-        "skills",
-        prompt.name,
-        "SKILL.md"
-      );
+      const file = path.join(__dirname, "..", "plugins", "testingbot", "skills", prompt.name, "SKILL.md");
       const body = fs.readFileSync(file, "utf8");
       expect(body).toMatch(new RegExp(`^---\\nname: ${prompt.name}\\ndescription: .+\\n---`));
     }
@@ -58,9 +50,7 @@ describe("resources", () => {
   });
 
   it("publishes templates and the flaky-tests resource", () => {
-    expect(RESOURCE_TEMPLATES.map((t) => t.uriTemplate)).toContain(
-      "testingbot://tests/{sessionId}"
-    );
+    expect(RESOURCE_TEMPLATES.map((t) => t.uriTemplate)).toContain("testingbot://tests/{sessionId}");
     expect(STATIC_RESOURCES[0].uri).toBe("testingbot://insights/flaky-tests");
   });
 

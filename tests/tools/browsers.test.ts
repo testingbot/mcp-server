@@ -132,9 +132,7 @@ describe("Browser Tools", () => {
       expect(result.content[0].text).toContain("iPhone 14");
       expect(result.content[0].text).toContain("Samsung Galaxy S23");
       expect(result.content[0].text).toContain("iPhone 14 · iOS 16.0 · ID device-1 · available");
-      expect(result.content[0].text).toContain(
-        "Samsung Galaxy S23 · Android 13.0 · ID device-2 · in use"
-      );
+      expect(result.content[0].text).toContain("Samsung Galaxy S23 · Android 13.0 · ID device-2 · in use");
     });
 
     it("should handle errors gracefully", async () => {
@@ -179,9 +177,7 @@ describe("browser catalog size and filters", () => {
   }
   const tools = () =>
     addBrowserTools(
-      {
-        tool: (name: string, desc: string, schema: any, handler: any) => ({ name, desc, handler }),
-      },
+      { tool: (name: string, desc: string, schema: any, handler: any) => ({ name, desc, handler }) },
       { getBrowsers: async () => catalog },
       { "testingbot-key": "", "testingbot-secret": "", hosted: true }
     );

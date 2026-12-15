@@ -153,6 +153,7 @@ describe("lib/credentials", () => {
       // The atomic write leaves no stray temp file behind.
       expect(fs.existsSync(`${credentialsPath()}.tmp`)).toBe(false);
     });
+
   });
 
   // ---------------------------------------------------------------------------

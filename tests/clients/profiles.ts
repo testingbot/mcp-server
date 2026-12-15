@@ -124,11 +124,7 @@ export const TOOL_NAME_RULES: { client: string; full: (n: string) => string; re:
   { client: "Claude Code", full: (n) => `mcp__testingbot__${n}`, re: /^[a-zA-Z0-9_-]{1,128}$/ },
   { client: "Codex CLI", full: (n) => `mcp__testingbot__${n}`, re: /^[a-zA-Z0-9_-]{1,128}$/ },
   // Gemini truncates past 63 characters, which can make names collide.
-  {
-    client: "Gemini CLI",
-    full: (n) => `mcp_testingbot__${n}`,
-    re: /^[a-zA-Z_][a-zA-Z0-9_\-.:]{0,63}$/,
-  },
+  { client: "Gemini CLI", full: (n) => `mcp_testingbot__${n}`, re: /^[a-zA-Z_][a-zA-Z0-9_\-.:]{0,63}$/ },
   { client: "VS Code", full: (n) => n, re: /^[a-z0-9_-]+$/i },
   { client: "OpenAI function calling", full: (n) => n, re: /^[a-zA-Z0-9_-]{1,64}$/ },
 ];

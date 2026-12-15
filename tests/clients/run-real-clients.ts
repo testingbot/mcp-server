@@ -14,15 +14,7 @@
 // the client's transcript) and the consent pages, into one video under
 // test-results/clients/<time>/. Costs model usage on your own accounts.
 import { spawn, execFileSync } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  writeFileSync,
-  readdirSync,
-  renameSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, readdirSync, renameSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -74,8 +66,7 @@ const SCENARIO_LIST: Scenario[] = [
       const names = r.tools.map((t) => t.tool);
       if (!names.includes("startSession")) fails.push("never started a session");
       if (!names.includes("stopSession")) fails.push("did not stop the session");
-      if (!/welcome demo@example\.com/i.test(r.answer))
-        fails.push(`answer lacks "Welcome demo@example.com": ${r.answer.slice(0, 120)}`);
+      if (!/welcome demo@example\.com/i.test(r.answer)) fails.push(`answer lacks "Welcome demo@example.com": ${r.answer.slice(0, 120)}`);
       return fails;
     },
   },
@@ -91,8 +82,7 @@ const SCENARIO_LIST: Scenario[] = [
       const app = sb.hub && [...sb.hub.native.values()].at(-1);
       const a = app?.get("fieldA")?.value;
       const b = app?.get("fieldB")?.value;
-      if (a !== "12" || b !== "30")
-        fails.push(`fields hold ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+      if (a !== "12" || b !== "30") fails.push(`fields hold ${JSON.stringify(a)} and ${JSON.stringify(b)}`);
       if (!/\b42\b/.test(r.answer)) fails.push(`answer lacks 42: ${r.answer.slice(0, 120)}`);
       return fails;
     },
@@ -100,23 +90,9 @@ const SCENARIO_LIST: Scenario[] = [
 ];
 
 // Runs a process, streaming its output lines to the inspector's client pane.
-function run(
-  cmd: string,
-  args: string[],
-  o: {
-    cwd?: string;
-    env?: NodeJS.ProcessEnv;
-    stdin?: string;
-    timeoutMs: number;
-    onLine: (l: string) => void;
-  }
-) {
+function run(cmd: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; stdin?: string; timeoutMs: number; onLine: (l: string) => void }) {
   return new Promise<{ code: number | null; out: string }>((resolve) => {
-    const p = spawn(cmd, args, {
-      cwd: o.cwd,
-      env: { ...process.env, ...o.env },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const p = spawn(cmd, args, { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let buf = "";
     const feed = (d: Buffer) => {
@@ -155,8 +131,7 @@ async function main() {
   await page.goto(sb.inspectorUrl);
   const pause = (ms: number) => page.waitForTimeout(ms);
   const banner = (title: string) => sb.inspector.push({ kind: "info", title });
-  const toClient = (line: string) =>
-    line.trim() && sb.inspector.push({ kind: "client", title: line });
+  const toClient = (line: string) => line.trim() && sb.inspector.push({ kind: "client", title: line });
 
   const titleCard = async (heading: string, sub: string) => {
     if (!VIDEO) return;
@@ -174,8 +149,7 @@ async function main() {
     await page.evaluate((w) => {
       const d = document.createElement("div");
       d.textContent = `${w} opened this sign-in page. The user approves…`;
-      d.style.cssText =
-        "position:fixed;top:0;left:0;right:0;padding:10px;background:#14213d;color:#fff;font:600 15px system-ui;text-align:center";
+      d.style.cssText = "position:fixed;top:0;left:0;right:0;padding:10px;background:#14213d;color:#fff;font:600 15px system-ui;text-align:center";
       document.body.appendChild(d);
     }, who);
     await pause(2200);
@@ -190,16 +164,8 @@ async function main() {
   const records: (RunRecord & { fails: string[] })[] = [];
   const cleanups: (() => void)[] = [];
 
-  async function record(
-    client: string,
-    scenario: Scenario,
-    signedInWith: RunRecord["signedInWith"],
-    go: () => Promise<{ code: number | null; out: string }>,
-    answerOf: (out: string) => string
-  ) {
-    banner(
-      `${client}: ${scenario.id === "login" ? "sign in on a web page (Chrome, Windows 11)" : "Android app on a Pixel 9"}`
-    );
+  async function record(client: string, scenario: Scenario, signedInWith: RunRecord["signedInWith"], go: () => Promise<{ code: number | null; out: string }>, answerOf: (out: string) => string) {
+    banner(`${client}: ${scenario.id === "login" ? "sign in on a web page (Chrome, Windows 11)" : "Android app on a Pixel 9"}`);
     const before = sb.inspector.events.length;
     const transcript: string[] = [];
     const started = Date.now();
@@ -207,53 +173,28 @@ async function main() {
     await pause(1500);
     const tools = sb.inspector.events
       .slice(before)
-      .filter(
-        (e) =>
-          e.kind === "tool" || (e.kind === "error" && / {2}(ok|failed) {2}\d+ ms$/.test(e.title))
-      )
+      .filter((e) => e.kind === "tool" || (e.kind === "error" && / {2}(ok|failed) {2}\d+ ms$/.test(e.title)))
       .map((e) => ({ tool: e.title.split(/\s+/)[0], isError: e.kind === "error" }));
-    const rec: RunRecord = {
-      client,
-      scenario: scenario.id,
-      answer: answerOf(res.out).trim(),
-      transcript,
-      tools,
-      ms: Date.now() - started,
-      exitCode: res.code,
-      signedInWith,
-    };
+    const rec: RunRecord = { client, scenario: scenario.id, answer: answerOf(res.out).trim(), transcript, tools, ms: Date.now() - started, exitCode: res.code, signedInWith };
     const fails = scenario.check(rec, sb);
     records.push({ ...rec, fails });
-    writeFileSync(
-      join(OUT, "transcripts", `${client.split(" ")[0].toLowerCase()}-${scenario.id}.txt`),
-      res.out
-    );
+    writeFileSync(join(OUT, "transcripts", `${client.split(" ")[0].toLowerCase()}-${scenario.id}.txt`), res.out);
     banner(`${client}: ${fails.length ? "FAILED: " + fails.join("; ") : "passed"}`);
-    console.log(
-      `${fails.length ? "FAIL" : "PASS"} ${client} / ${scenario.id} (${Math.round(rec.ms / 1000)} s, ${tools.length} tool calls)${fails.length ? "\n  - " + fails.join("\n  - ") : ""}`
-    );
+    console.log(`${fails.length ? "FAIL" : "PASS"} ${client} / ${scenario.id} (${Math.round(rec.ms / 1000)} s, ${tools.length} tool calls)${fails.length ? "\n  - " + fails.join("\n  - ") : ""}`);
     await pause(2000);
   }
   const scenarios = SCENARIO_LIST.filter((s) => SCENARIOS.includes(s.id));
   const want = (k: string) => !ONLY || ONLY.includes(k);
 
   try {
-    await titleCard(
-      "TestingBot hosted MCP",
-      "Real AI clients, real models, the hosted MCP server, tested end to end"
-    );
+    await titleCard("TestingBot hosted MCP", "Real AI clients, real models, the hosted MCP server, tested end to end");
 
     // ── Codex CLI (OpenAI) ───────────────────────────────────────────────
     if (want("codex") && has("codex")) {
-      await titleCard(
-        "Codex CLI · OpenAI",
-        "Signs in with OAuth (its own client metadata document), then does the tasks"
-      );
+      await titleCard("Codex CLI · OpenAI", "Signs in with OAuth (its own client metadata document), then does the tasks");
       const cfg = ["-c", `mcp_servers.${SERVER}.url="${sb.resourceUrl}"`];
       banner("Codex CLI: OAuth sign-in");
-      const login = spawn("codex", ["mcp", "login", SERVER, "--no-browser", ...cfg], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      const login = spawn("codex", ["mcp", "login", SERVER, "--no-browser", ...cfg], { stdio: ["pipe", "pipe", "pipe"] });
       cleanups.push(() => {
         try {
           execFileSync("codex", ["mcp", "logout", SERVER, ...cfg], { stdio: "ignore" });
@@ -265,18 +206,13 @@ async function main() {
         let seen = "";
         const onData = (d: Buffer) => {
           seen += d.toString();
-          d.toString()
-            .split(/\r?\n/)
-            .forEach((l) => toClient(l.replace(/(code_challenge|state)=[^&\s]+/g, "$1=…")));
+          d.toString().split(/\r?\n/).forEach((l) => toClient(l.replace(/(code_challenge|state)=[^&\s]+/g, "$1=…")));
           const m = /(http:\/\/localhost:\d+\/oauth\/authorize\?\S+)/.exec(seen);
           if (m) resolve(m[1]);
         };
         login.stdout.on("data", onData);
         login.stderr.on("data", onData);
-        setTimeout(
-          () => reject(new Error(`no authorization URL from codex: ${seen.slice(0, 300)}`)),
-          30_000
-        );
+        setTimeout(() => reject(new Error(`no authorization URL from codex: ${seen.slice(0, 300)}`)), 30_000);
       });
       const exited = new Promise((r) => login.once("exit", r)); // listen before it can exit
       const landed = await consentInBrowser(authUrl, "Codex CLI");
@@ -285,110 +221,47 @@ async function main() {
       await Promise.race([exited, new Promise((r) => setTimeout(r, 15_000))]);
       if (login.exitCode !== 0) throw new Error(`codex mcp login failed (exit ${login.exitCode})`);
       for (const s of scenarios)
-        await record(
-          "Codex CLI (OpenAI)",
-          s,
-          "oauth",
-          () =>
-            run(
-              "codex",
-              [
-                "exec",
-                "--skip-git-repo-check",
-                "--ephemeral",
-                "-s",
-                "read-only",
-                "--color",
-                "never",
-                ...cfg,
-                "-c",
-                `mcp_servers.${SERVER}.default_tools_approval_mode="approve"`,
-                s.prompt(site),
-              ],
-              {
-                cwd: mkdtempSync(join(tmpdir(), "tb-codex-")),
-                timeoutMs: 300_000,
-                onLine: toClient,
-              }
-            ),
+        await record("Codex CLI (OpenAI)", s, "oauth", () =>
+          run("codex", ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--color", "never", ...cfg, "-c", `mcp_servers.${SERVER}.default_tools_approval_mode="approve"`, s.prompt(site)], {
+            cwd: mkdtempSync(join(tmpdir(), "tb-codex-")),
+            timeoutMs: 300_000,
+            onLine: toClient,
+          }),
           (out) => {
             // codex prints the final message last, after a "codex" line
             const blocks = out.split(/\n(?=codex\n)/);
-            return (blocks.at(-1) ?? out)
-              .replace(/^codex\n/, "")
-              .replace(/\ntokens used[\s\S]*$/, "");
+            return (blocks.at(-1) ?? out).replace(/^codex\n/, "").replace(/\ntokens used[\s\S]*$/, "");
           }
         );
     } else if (want("codex")) console.log("SKIP Codex CLI: not installed");
 
     // ── Claude Code (Anthropic) ──────────────────────────────────────────
     if (want("claude") && has("claude")) {
-      await titleCard(
-        "Claude Code · Anthropic",
-        "Connected with a ready-made token (Claude's own sign-in is tested separately)"
-      );
+      await titleCard("Claude Code · Anthropic", "Connected with a ready-made token (Claude's own sign-in is tested separately)");
       const ws = mkdtempSync(join(tmpdir(), "tb-claude-"));
       const cfgFile = join(ws, "mcp.json");
-      writeFileSync(
-        cfgFile,
-        JSON.stringify({
-          mcpServers: {
-            [SERVER]: {
-              type: "http",
-              url: sb.resourceUrl,
-              headers: { Authorization: `Bearer ${sb.token()}` },
-            },
-          },
-        })
-      );
+      writeFileSync(cfgFile, JSON.stringify({ mcpServers: { [SERVER]: { type: "http", url: sb.resourceUrl, headers: { Authorization: `Bearer ${sb.token()}` } } } }));
       for (const s of scenarios)
-        await record(
-          "Claude Code (Anthropic)",
-          s,
-          "token",
-          () =>
-            run(
-              "claude",
-              [
-                "-p",
-                s.prompt(site),
-                "--mcp-config",
-                cfgFile,
-                "--strict-mcp-config",
-                "--allowedTools",
-                `mcp__${SERVER}__*`,
-                "--output-format",
-                "stream-json",
-                "--verbose",
-              ],
-              {
-                cwd: ws,
-                timeoutMs: 300_000,
-                onLine: (l) => {
-                  try {
-                    const j = JSON.parse(l);
-                    if (j.type === "assistant")
-                      for (const c of j.message?.content ?? []) {
-                        if (c.type === "text" && c.text.trim()) toClient(c.text);
-                        if (c.type === "tool_use")
-                          toClient(
-                            `→ ${c.name.replace(`mcp__${SERVER}__`, "")} ${JSON.stringify(c.input).slice(0, 140)}`
-                          );
-                      }
-                    if (j.type === "system" && j.subtype === "init")
-                      toClient(`Claude Code, model ${j.model}`);
-                  } catch {
-                    toClient(l);
+        await record("Claude Code (Anthropic)", s, "token", () =>
+          run("claude", ["-p", s.prompt(site), "--mcp-config", cfgFile, "--strict-mcp-config", "--allowedTools", `mcp__${SERVER}__*`, "--output-format", "stream-json", "--verbose"], {
+            cwd: ws,
+            timeoutMs: 300_000,
+            onLine: (l) => {
+              try {
+                const j = JSON.parse(l);
+                if (j.type === "assistant")
+                  for (const c of j.message?.content ?? []) {
+                    if (c.type === "text" && c.text.trim()) toClient(c.text);
+                    if (c.type === "tool_use") toClient(`→ ${c.name.replace(`mcp__${SERVER}__`, "")} ${JSON.stringify(c.input).slice(0, 140)}`);
                   }
-                },
+                if (j.type === "system" && j.subtype === "init") toClient(`Claude Code, model ${j.model}`);
+              } catch {
+                toClient(l);
               }
-            ),
+            },
+          }),
           (out) => {
-            const last = out
-              .trim()
-              .split("\n")
-              .reverse()
-              .find((l) => l.includes('"type":"result"'));
+            const last = out.trim().split("\n").reverse().find((l) => l.includes('"type":"result"'));
             try {
               return JSON.parse(last ?? "{}").result ?? "";
             } catch {
@@ -401,44 +274,22 @@ async function main() {
     // ── Antigravity CLI (Google Gemini) ─────────────────────────────────
     const agyCfg = join(homedir(), ".gemini", "config", "mcp_config.json");
     if (want("agy") && has("agy")) {
-      await titleCard(
-        "Antigravity CLI · Google Gemini",
-        "Connected with a ready-made token (agy cannot sign in when headless)"
-      );
+      await titleCard("Antigravity CLI · Google Gemini", "Connected with a ready-made token (agy cannot sign in when headless)");
       const backup = join(OUT, "agy-mcp_config.backup.json");
       if (existsSync(agyCfg)) copyFileSync(agyCfg, backup);
       cleanups.push(() => {
         if (existsSync(backup)) copyFileSync(backup, agyCfg);
       });
-      execFileSync(
-        "agy",
-        ["mcp", "add", "--header", `Authorization: Bearer ${sb.token()}`, SERVER, sb.resourceUrl],
-        { stdio: "ignore" }
-      );
+      execFileSync("agy", ["mcp", "add", "--header", `Authorization: Bearer ${sb.token()}`, SERVER, sb.resourceUrl], { stdio: "ignore" });
       const ws = mkdtempSync(join(tmpdir(), "tb-agy-"));
       for (const s of scenarios)
-        await record(
-          "Antigravity CLI (Gemini)",
-          s,
-          "token",
-          () =>
-            run(
-              "agy",
-              [
-                "-p",
-                s.prompt(site),
-                "--settings",
-                JSON.stringify({ permissions: { allow: [`mcp(${SERVER})`, `mcp(${SERVER}/*)`] } }),
-                "--print-timeout",
-                "280s",
-              ],
-              {
-                cwd: ws,
-                env: { BROWSER: "true" },
-                timeoutMs: 300_000,
-                onLine: toClient,
-              }
-            ),
+        await record("Antigravity CLI (Gemini)", s, "token", () =>
+          run("agy", ["-p", s.prompt(site), "--settings", JSON.stringify({ permissions: { allow: [`mcp(${SERVER})`, `mcp(${SERVER}/*)`] } }), "--print-timeout", "280s"], {
+            cwd: ws,
+            env: { BROWSER: "true" },
+            timeoutMs: 300_000,
+            onLine: toClient,
+          }),
           (out) => out
         );
     } else if (want("agy")) console.log("SKIP Antigravity CLI: not installed");
@@ -448,10 +299,7 @@ async function main() {
 
   // Summary card at the end of the video, then the files.
   const rows = records
-    .map(
-      (r) =>
-        `<tr><td>${r.client}</td><td>${r.scenario}</td><td>${r.signedInWith}</td><td>${r.tools.length}</td><td>${Math.round(r.ms / 1000)} s</td><td style="color:${r.fails.length ? "#b42318" : "#167a3e"};font-weight:700">${r.fails.length ? "FAIL" : "PASS"}</td></tr>`
-    )
+    .map((r) => `<tr><td>${r.client}</td><td>${r.scenario}</td><td>${r.signedInWith}</td><td>${r.tools.length}</td><td>${Math.round(r.ms / 1000)} s</td><td style="color:${r.fails.length ? "#b42318" : "#167a3e"};font-weight:700">${r.fails.length ? "FAIL" : "PASS"}</td></tr>`)
     .join("");
   if (VIDEO) {
     await page.setContent(
@@ -469,22 +317,7 @@ async function main() {
     if (webm) {
       video = join(OUT, "real-clients.mp4");
       try {
-        execFileSync("ffmpeg", [
-          "-y",
-          "-loglevel",
-          "error",
-          "-i",
-          join(raw, webm),
-          "-c:v",
-          "libx264",
-          "-pix_fmt",
-          "yuv420p",
-          "-crf",
-          "26",
-          "-movflags",
-          "+faststart",
-          video,
-        ]);
+        execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", join(raw, webm), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "26", "-movflags", "+faststart", video]);
       } catch {
         video = join(OUT, "real-clients.webm");
         renameSync(join(raw, webm), video);
@@ -496,21 +329,14 @@ async function main() {
   // working out why a model struggled. Screenshots left out.
   writeFileSync(
     join(OUT, "server-events.json"),
-    JSON.stringify(
-      sb.inspector.events.map(({ image, ...e }) => ({ ...e, screenshot: Boolean(image) })),
-      null,
-      2
-    )
+    JSON.stringify(sb.inspector.events.map(({ image, ...e }) => ({ ...e, screenshot: Boolean(image) })), null, 2)
   );
   const md = [
     `# Real-client run ${stamp}`,
     "",
     "| Client | Task | Sign-in | Tool calls | Time | Result |",
     "|---|---|---|---|---|---|",
-    ...records.map(
-      (r) =>
-        `| ${r.client} | ${r.scenario} | ${r.signedInWith} | ${r.tools.map((t) => t.tool + (t.isError ? "✗" : "")).join(", ")} | ${Math.round(r.ms / 1000)} s | ${r.fails.length ? "FAIL: " + r.fails.join("; ") : "PASS"} |`
-    ),
+    ...records.map((r) => `| ${r.client} | ${r.scenario} | ${r.signedInWith} | ${r.tools.map((t) => t.tool + (t.isError ? "✗" : "")).join(", ")} | ${Math.round(r.ms / 1000)} s | ${r.fails.length ? "FAIL: " + r.fails.join("; ") : "PASS"} |`),
     "",
     video ? `Video: ${video}` : "",
   ].join("\n");

@@ -50,9 +50,7 @@ describe("CDP Tools", () => {
       });
 
       expect(result.content[0].text).toContain("test-session-123");
-      expect(result.content[0].text).toContain(
-        "wss://cloud.testingbot.com/session/test-session-123"
-      );
+      expect(result.content[0].text).toContain("wss://cloud.testingbot.com/session/test-session-123");
       expect(result.content[0].text).toContain("chrome 120");
       expect(result.content[0].text).toContain("WIN11");
     });
@@ -187,7 +185,9 @@ describe("CDP Tools", () => {
     });
 
     it("should handle API errors", async () => {
-      testingBotApiMock.createSession.mockRejectedValue(new Error("Session creation failed"));
+      testingBotApiMock.createSession.mockRejectedValue(
+        new Error("Session creation failed")
+      );
 
       const tools = addCdpTools(serverMock, testingBotApiMock, configMock);
       const result = await tools.createCdpSession.handler({

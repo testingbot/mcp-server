@@ -21,23 +21,13 @@ describe("Accessibility tools", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    serverMock = {
-      tool: vi.fn((name, desc, schema, handler) => ({ name, desc, schema, handler })),
-    };
+    serverMock = { tool: vi.fn((name, desc, schema, handler) => ({ name, desc, schema, handler })) };
     api = { request: vi.fn() };
   });
 
   it("lists tests with their latest run", async () => {
     api.request.mockResolvedValue({
-      data: [
-        {
-          id: 77,
-          name: "Checkout",
-          url: "https://example.com/",
-          paused: false,
-          latest_run: summary,
-        },
-      ],
+      data: [{ id: 77, name: "Checkout", url: "https://example.com/", paused: false, latest_run: summary }],
       meta: { total: 1 },
     });
     const tools = addAccessibilityTools(serverMock, api, {} as any);
@@ -99,10 +89,7 @@ describe("Accessibility tools", () => {
     const tools = addAccessibilityTools(serverMock, api, {} as any);
     const result = await tools.runAccessibilityTest.handler({ testId: 77 });
 
-    expect(api.request).toHaveBeenCalledWith({
-      method: "POST",
-      url: "/accessibility/tests/77/run",
-    });
+    expect(api.request).toHaveBeenCalledWith({ method: "POST", url: "/accessibility/tests/77/run" });
     expect(result.content[0].text).toContain("started");
   });
 

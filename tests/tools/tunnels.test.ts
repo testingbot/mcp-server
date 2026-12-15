@@ -190,7 +190,12 @@ describe("Tunnel Tools", () => {
     });
 
     it("should handle various ID formats", async () => {
-      const idFormats = [123, "tunnel-123", "abc-def-ghi", "12345"];
+      const idFormats = [
+        123,
+        "tunnel-123",
+        "abc-def-ghi",
+        "12345",
+      ];
 
       for (const tunnelId of idFormats) {
         testingBotApiMock.deleteTunnel.mockResolvedValue({ success: true });
@@ -230,11 +235,7 @@ describe("Tunnel Tools", () => {
       const result = await tools.startTunnel.handler({ tunnelIdentifier: "dev" });
 
       expect(launch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          apiKey: "test-key",
-          apiSecret: "test-secret",
-          tunnelIdentifier: "dev",
-        })
+        expect.objectContaining({ apiKey: "test-key", apiSecret: "test-secret", tunnelIdentifier: "dev" })
       );
       const text = result.content[0].text;
       expect(result.isError).toBeUndefined();
@@ -263,11 +264,9 @@ describe("Tunnel Tools", () => {
     });
 
     it("adds a Java hint when the launcher fails on Java", async () => {
-      const { tools } = setup(
-        vi.fn(async () => {
-          throw new Error("Java is not installed");
-        })
-      );
+      const { tools } = setup(vi.fn(async () => {
+        throw new Error("Java is not installed");
+      }));
       const result = await tools.startTunnel.handler({});
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("Java 17");
