@@ -7,6 +7,7 @@ import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 import { addSessionActionTools, dialogNotice, isAlertOpen } from "./session-actions.js";
 import { addPageTools } from "./page-tools.js";
+import { TUNNEL_DOCS_URL } from "../lib/mode-text.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
 //
@@ -68,6 +69,7 @@ export interface Entry {
   // Pointer units per pixel of the last screenshot we returned.
   shotScale?: number;
   description: string;
+  maxMinutes?: number; // total length asked of the hub (DEFAULT_MAX_MINUTES when unset)
   tabs?: number; // browser tabs/windows open at the last look
   // The dashboard's numeric id for the test: links use it, because the hub
   // session id must stay out of the chat while the session runs.
@@ -106,8 +108,26 @@ const DEFAULTS = {
 };
 
 // Sessions forget themselves on the hub after this long without a command.
-export const IDLE_TIMEOUT_S = 300;
-export const MAX_DURATION_S = 1800;
+// Agents think between steps and hand over to people (handOffToUser), so the
+// idle limit is longer than a scripted test's.
+export const IDLE_TIMEOUT_S = 900;
+// Total length: startSession's maxMinutes, this by default. The hub caps
+// idletimeout and maxduration at 7200 s.
+export const DEFAULT_MAX_MINUTES = 60;
+export const MAX_MINUTES = 120;
+export const MIN_MINUTES = 5;
+const IDLE_MIN = IDLE_TIMEOUT_S / 60;
+
+export function sessionMaxMinutes(requested: unknown): number {
+  const n = Math.round(Number(requested));
+  if (requested === undefined || requested === null || !Number.isFinite(n))
+    return DEFAULT_MAX_MINUTES;
+  return Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, n));
+}
+
+// The test's tunnel: the identifier its tunnel was started with
+// (--tunnel-identifier). Letters, digits and . _ - only.
+const TUNNEL_IDENTIFIER = /^[A-Za-z0-9._-]{1,100}$/;
 const MAX_ELEMENTS = 120;
 const ACTION_SETTLE_MS = 300;
 const BLOCKED_SCHEMES = /^(file|javascript|data|content|about|chrome|blob|view-source)$/;
@@ -143,7 +163,9 @@ export class SessionRegistry {
   }
 
   private ttl(e: Entry) {
-    return e.startedAt + (MAX_DURATION_S + 120) * 1000 - this.opts.now();
+    return (
+      e.startedAt + ((e.maxMinutes ?? DEFAULT_MAX_MINUTES) * 60 + 120) * 1000 - this.opts.now()
+    );
   }
 
   async add(e: Entry) {
@@ -166,6 +188,7 @@ export class SessionRegistry {
       elements: [...e.elements.entries()],
       shotScale: e.shotScale,
       description: e.description,
+      maxMinutes: e.maxMinutes,
       tabs: e.tabs,
       testId: e.testId,
       handoff: e.handoff,
@@ -199,6 +222,7 @@ export class SessionRegistry {
       lastUsed: Math.max(stored.lastUsed, local?.lastUsed ?? 0),
       shotScale: stored.shotScale,
       description: stored.description,
+      maxMinutes: stored.maxMinutes,
       tabs: stored.tabs,
       testId: stored.testId ?? local?.testId,
       handoff: stored.handoff,
@@ -273,7 +297,7 @@ export class SessionRegistry {
     const now = this.opts.now();
     for (const [k, e] of this.entries) {
       const idle = now - e.lastUsed > IDLE_TIMEOUT_S * 1000 + 60_000;
-      const old = now - e.startedAt > MAX_DURATION_S * 1000 + 60_000;
+      const old = now - e.startedAt > (e.maxMinutes ?? DEFAULT_MAX_MINUTES) * 60_000 + 60_000;
       if (e.state !== "starting" && (idle || old)) this.entries.delete(k);
     }
   }
@@ -368,6 +392,9 @@ export interface SessionLinkOptions {
   // The dashboard's numeric id of the test a hub session belongs to
   // (GET /v1/tests/:sessionId with the caller's token).
   lookupTestId?: (hubSessionId: string) => Promise<string | number | undefined | null>;
+  // The account's running tunnels (GET /v1/tunnel/list), to map a numeric
+  // tunnel ID to the identifier the hub routes by.
+  listTunnels?: () => Promise<{ id?: unknown; identifier?: unknown }[]>;
 }
 
 function describeTarget(args: any): string {
@@ -391,8 +418,9 @@ export function buildCapabilities(args: any): {
     name: args.name || "Hosted MCP session",
     build: "Hosted MCP",
     idletimeout: IDLE_TIMEOUT_S,
-    maxduration: MAX_DURATION_S,
+    maxduration: sessionMaxMinutes(args.maxMinutes) * 60,
   };
+  if (args.tunnelIdentifier) tb.tunnelIdentifier = String(args.tunnelIdentifier);
   if (!isMobile) {
     if (args.app)
       throw new Error("`app` needs a mobile `platform` (Android or iOS) and a `deviceName`.");
@@ -639,7 +667,7 @@ export function addSessionTools(
     const e = await registry.get(handle, p.sub, p.auth);
     if (!e) {
       throw new Error(
-        "Unknown sessionId. It may have ended after 5 idle minutes; start a new session with startSession."
+        `Unknown sessionId. It may have ended after ${IDLE_MIN} idle minutes; start a new session with startSession.`
       );
     }
     if (e.state === "starting") {
@@ -857,6 +885,40 @@ export function addSessionTools(
     }
   }
 
+  // A tunnel by identifier, or by the numeric ID getTunnelList shows. The hub
+  // only routes a session through a tunnel by its identifier.
+  async function resolveTunnel(value: string): Promise<{ identifier: string } | { error: string }> {
+    const restart = `Ask the user to restart the tunnel with a name, e.g. --tunnel-identifier my-tunnel (${TUNNEL_DOCS_URL}), and pass that name as tunnel.`;
+    if (/^\d+$/.test(value) && links.listTunnels) {
+      let tunnels: { id?: unknown; identifier?: unknown }[] = [];
+      try {
+        tunnels = (await links.listTunnels()) ?? [];
+      } catch (err) {
+        return { error: `Could not list the tunnels: ${hubMessage(err)}` };
+      }
+      const t = tunnels.find((x) => String(x?.id) === value);
+      if (!t) {
+        return {
+          error: `No running tunnel has ID ${value}. getTunnelList shows the running ones; a tunnel runs on the user's own computer (${TUNNEL_DOCS_URL}).`,
+        };
+      }
+      const id = typeof t.identifier === "string" ? t.identifier.trim() : "";
+      if (!id) return { error: `Tunnel ${value} was started without an identifier. ${restart}` };
+      if (!TUNNEL_IDENTIFIER.test(id))
+        return {
+          error: `Tunnel ${value} has an identifier this server cannot pass on. ${restart}`,
+        };
+      return { identifier: id };
+    }
+    if (!TUNNEL_IDENTIFIER.test(value)) {
+      return {
+        error:
+          "`tunnel` is a tunnel identifier (letters, digits, . _ -) or a numeric tunnel ID from getTunnelList.",
+      };
+    }
+    return { identifier: value };
+  }
+
   tools.startSession = {
     name: "startSession",
     description:
@@ -864,7 +926,7 @@ export function addSessionTools(
       "Pick devices with getDevices, browsers with getBrowsers. Real devices take 1-3 minutes: while status is 'starting', call getSessionStatus. " +
       "Then read the screen with getPageSnapshot (web) or getSessionElements and act with tap, typeText, pressKey, selectOption, swipe, openUrl, navigate; waitFor slow pages. " +
       "liveView is where the user can watch; handOffToUser for logins, CAPTCHAs and payments. " +
-      "Uses the account's minutes; the session ends after 5 idle minutes or 30 minutes in total. Always call stopSession when done.",
+      `Bills minutes until stopped; ends after ${IDLE_MIN} idle minutes or maxMinutes. Always call stopSession when done.`,
     schema: {
       platform: z
         .string()
@@ -903,13 +965,35 @@ export function addSessionTools(
       url: z.string().optional().describe("Page to open once a browser session is ready."),
       screenResolution: z.string().optional().describe("Desktop only, e.g. '1920x1080'."),
       name: z.string().optional().describe("Test name shown in the TestingBot dashboard."),
+      tunnel: z
+        .string()
+        .max(100)
+        .optional()
+        .describe(
+          "Reach localhost or a private network through one of the user's running TestingBot tunnels: its identifier or numeric ID from getTunnelList."
+        ),
+      maxMinutes: z
+        .number()
+        .int()
+        .min(MIN_MINUTES)
+        .max(MAX_MINUTES)
+        .optional()
+        .describe(
+          `Longest the session may run, ${MIN_MINUTES}-${MAX_MINUTES} minutes (default ${DEFAULT_MAX_MINUTES}).`
+        ),
     },
     handler: async (args: any) => {
       const p = need();
       registry.prune();
+      let tunnelIdentifier: string | undefined;
+      if (args.tunnel !== undefined && String(args.tunnel).trim() !== "") {
+        const resolved = await resolveTunnel(String(args.tunnel).trim());
+        if ("error" in resolved) return fail(resolved.error);
+        tunnelIdentifier = resolved.identifier;
+      }
       let built;
       try {
-        built = buildCapabilities(args);
+        built = buildCapabilities({ ...args, tunnelIdentifier });
       } catch (err) {
         return fail(hubMessage(err));
       }
@@ -926,7 +1010,10 @@ export function addSessionTools(
         lastUsed: now,
         auth: p.auth,
         elements: new Map(),
-        description: describeTarget({ ...args, browserName: built.caps.browserName }),
+        description:
+          describeTarget({ ...args, browserName: built.caps.browserName }) +
+          (tunnelIdentifier ? ` via tunnel ${tunnelIdentifier}` : ""),
+        maxMinutes: sessionMaxMinutes(args.maxMinutes),
       };
       const full = await registry.withOwnerLock(p.sub, async () => {
         if ((await registry.activeFor(p.sub)).length >= registry.opts.maxSessionsPerUser)
@@ -1660,7 +1747,7 @@ export function addSessionTools(
             await registry.save(e).catch(() => null);
           }
           return fail(
-            `This session has ended: TestingBot closes a session after 5 idle minutes or 30 minutes in total, or when it is stopped from the dashboard. Start a new one with startSession.${replay ? ` Its recording: ${replay}` : ""}`
+            `This session has ended: TestingBot closes a session after ${IDLE_MIN} idle minutes or when it reaches its maxMinutes (default ${DEFAULT_MAX_MINUTES}), or when it is stopped from the dashboard. Start a new one with startSession.${replay ? ` Its recording: ${replay}` : ""}`
           );
         }
         return fail(hubMessage(err));

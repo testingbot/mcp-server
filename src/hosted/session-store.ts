@@ -19,6 +19,7 @@ export interface StoredEntry {
   elements: [string, unknown][];
   shotScale?: number;
   description: string;
+  maxMinutes?: number;
   tabs?: number; // browser tabs/windows open at the last look
   testId?: string; // the dashboard's id for the test (not the hub session id)
   handoff?: { reason: string; since: number };

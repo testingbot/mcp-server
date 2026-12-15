@@ -155,9 +155,7 @@ describe("App Automate Tools (Espresso/XCUITest)", () => {
     });
 
     it("surfaces missing-capabilities API errors", async () => {
-      fetchMock.mockResolvedValueOnce(
-        new Response("Missing capabilities", { status: 400 })
-      );
+      fetchMock.mockResolvedValueOnce(new Response("Missing capabilities", { status: 400 }));
 
       const tools = addAppAutomateTools(serverMock, {}, configMock);
       const result = await tools.runAppAutomateTest.handler({
@@ -175,7 +173,9 @@ describe("App Automate Tools (Espresso/XCUITest)", () => {
         jsonResponse({
           success: false,
           completed: false,
-          runs: [{ id: 201, status: "READY", success: false, capabilities: { deviceName: "Pixel 8" } }],
+          runs: [
+            { id: 201, status: "READY", success: false, capabilities: { deviceName: "Pixel 8" } },
+          ],
         })
       );
 
@@ -238,7 +238,11 @@ describe("App Automate Tools (Espresso/XCUITest)", () => {
     it("uses the per-run junit endpoint for xcuitest when runId is given", async () => {
       fetchMock
         .mockResolvedValueOnce(
-          jsonResponse({ success: true, completed: true, runs: [{ id: 202, status: "DONE", success: true }] })
+          jsonResponse({
+            success: true,
+            completed: true,
+            runs: [{ id: 202, status: "DONE", success: true }],
+          })
         )
         .mockResolvedValueOnce(jsonResponse({ junit_report: '<testsuite tests="1"/>' }));
 

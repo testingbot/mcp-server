@@ -31,7 +31,7 @@ export default function addTunnelTools(
   tools.getTunnelList = server.tool(
     "getTunnelList",
     hosted
-      ? "List the account's running TestingBot tunnels with their ID, identifier, status and IP. Read-only. Use it to find the numeric ID for startLiveSession's `tunnelId`, or the identifier for runMaestroTest's `tunnelIdentifier`, and to check whether a tunnel is running before testing a local URL. Tunnels run on the user's own computer; this server cannot start one."
+      ? "List the account's running TestingBot tunnels with their ID, identifier, status and IP. Read-only. Use it to find the tunnel for startSession's `tunnel`, startLiveSession's `tunnelId` or runMaestroTest's `tunnelIdentifier`, and to check whether a tunnel is running before testing a local URL. Tunnels run on the user's own computer; this server cannot start one."
       : "List the account's running TestingBot tunnels with their ID, identifier, status and IP, and mark the ones this server started. Read-only. Use it to find the numeric ID for startLiveSession's `tunnelId` or deleteTunnel, or the identifier for tb_openBrowser's `tunnelIdentifier`, and to check whether a tunnel is running before testing a local URL.",
     {},
     async () => {
@@ -71,6 +71,10 @@ export default function addTunnelTools(
           });
 
           formattedOutput += `\n**Total**: ${tunnels.length} active tunnel${tunnels.length === 1 ? "" : "s"}\n`;
+          if (hosted) {
+            formattedOutput +=
+              "\nTo test a local or private URL, pass the tunnel's identifier (or ID) as startSession's `tunnel`. A tunnel without an identifier works only with startLiveSession; for startSession the user restarts it with --tunnel-identifier <name>.\n";
+          }
         } else {
           formattedOutput += "No active tunnels found.\n\n";
           formattedOutput += hosted

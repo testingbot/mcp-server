@@ -143,6 +143,10 @@ export async function startFakeApi() {
       res.end(JSON.stringify(FAKE_DEVICES));
       return;
     }
+    if (req.url?.startsWith("/v1/tunnel/list")) {
+      res.end(JSON.stringify([{ id: 7, identifier: "harness-laptop", state: "READY" }]));
+      return;
+    }
     // A test's details: the dashboard id the live-view links use.
     const test = /^\/v1\/tests\/([^/?]+)/.exec(req.url ?? "");
     if (test && req.method === "GET") {

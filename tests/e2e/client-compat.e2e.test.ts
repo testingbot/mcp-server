@@ -117,8 +117,16 @@ describe("sign-in, client by client", () => {
   it("the protected resource metadata names the exact URL and the authorization server", async () => {
     const r = await fetch(sb.resourceUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "getUserInfo", arguments: {} } }),
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "getUserInfo", arguments: {} },
+      }),
     });
     expect(r.status).toBe(401);
     const www = r.headers.get("www-authenticate") ?? "";

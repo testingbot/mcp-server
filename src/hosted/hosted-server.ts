@@ -88,6 +88,10 @@ export function buildHostedTools(
       // The dashboard's test id, for live-view and recording links.
       lookupTestId: async (hubSessionId: string) =>
         (await api.getTestDetails(hubSessionId))?.id ?? undefined,
+      listTunnels: async () => {
+        const list = await api.getTunnelList();
+        return Array.isArray(list) ? list : [];
+      },
     })
   );
 

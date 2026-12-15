@@ -8,7 +8,10 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import {
+  UnauthorizedError,
+  type OAuthClientProvider,
+} from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -38,12 +41,21 @@ export async function approve(authorizationUrl: URL, userId = "1001", decision =
   if (page.status !== 200) throw new Error(`authorize page ${page.status}: ${html.slice(0, 300)}`);
   const form = new URLSearchParams();
   for (const m of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
-    form.set(m[1], m[2].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+    form.set(
+      m[1],
+      m[2]
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&")
+    );
   form.set("user_id", userId);
   form.set("decision", decision);
   const action = new URL("/oauth/authorize", authorizationUrl);
   const res = await fetch(action, { method: "POST", body: form, redirect: "manual" });
-  if (res.status !== 302 && res.status !== 303) throw new Error(`consent POST ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (res.status !== 302 && res.status !== 303)
+    throw new Error(`consent POST ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return new URL(res.headers.get("location")!);
 }
 
@@ -133,9 +145,12 @@ export async function connectWithOAuth(mcpUrl: string, profile: ClientProfile, u
   async function call(name: string, args: Record<string, unknown> = {}) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return (await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 })) as any;
+        return (await client.callTool({ name, arguments: args }, undefined, {
+          timeout: 120_000,
+        })) as any;
       } catch (e) {
-        const stepUp = e instanceof UnauthorizedError || (e instanceof StreamableHTTPError && e.code === 403);
+        const stepUp =
+          e instanceof UnauthorizedError || (e instanceof StreamableHTTPError && e.code === 403);
         if (!stepUp || attempt > 1) throw e;
         const code = provider.pendingRedirect?.searchParams.get("code");
         if (!code) throw e;

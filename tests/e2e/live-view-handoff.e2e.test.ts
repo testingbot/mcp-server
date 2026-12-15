@@ -55,3 +55,18 @@ describe.skipIf(!haveChrome)("live view, hand-over and recording", () => {
     );
   });
 });
+
+describe.skipIf(!haveChrome)("agent-length sessions and tunnels", () => {
+  it("asks the hub for maxMinutes and the tunnel's identifier, looked up by ID", async () => {
+    const { call } = await h.connect(h.token("8302"));
+    const r = await call("startSession", { platform: "WIN11", tunnel: "7", maxMinutes: 90 });
+    expect(r.isError, textOf(r)).toBeFalsy();
+    expect(h.hub.created.at(-1)!.caps["tb:options"]).toMatchObject({
+      idletimeout: 900,
+      maxduration: 5400,
+      tunnelIdentifier: "harness-laptop",
+    });
+    expect(h.api.calls.find((c) => c.path.startsWith("/v1/tunnel/list"))?.auth).toMatch(/^Bearer /);
+    await call("stopSession", { sessionId: handleOf(r) });
+  });
+});

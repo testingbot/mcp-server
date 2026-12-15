@@ -2,12 +2,12 @@
 
 Tiers, cheapest first. To try the server by hand, `npm run sandbox` (see `sandbox/README.md`).
 
-| Tier       | Command                                            | What runs                                                                    | Time     |
-| ---------- | -------------------------------------------------- | ---------------------------------------------------------------------------- | -------- |
-| Unit       | `npm test`                                         | Each module on its own, with fake `fetch`                                    | ~5 s     |
-| End to end | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below), plus sign-in for every client profile with the MCP SDK's OAuth client | ~1 min   |
-| Live       | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
-| Real AI clients | `npm run test:clients` | Codex (OpenAI), Claude Code and Antigravity (Gemini) do the same tasks against the sandbox; recorded to video. Uses your model accounts. See `tests/clients/README.md` | 5-15 min |
+| Tier            | Command                                            | What runs                                                                                                                                                              | Time     |
+| --------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Unit            | `npm test`                                         | Each module on its own, with fake `fetch`                                                                                                                              | ~5 s     |
+| End to end      | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below), plus sign-in for every client profile with the MCP SDK's OAuth client                        | ~1 min   |
+| Live            | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes.                                                                                           | 3-10 min |
+| Real AI clients | `npm run test:clients`                             | Codex (OpenAI), Claude Code and Antigravity (Gemini) do the same tasks against the sandbox; recorded to video. Uses your model accounts. See `tests/clients/README.md` | 5-15 min |
 
 ## End-to-end harness (`tests/harness`, `tests/e2e`)
 
@@ -64,6 +64,7 @@ Most real iPhone models are a single phone, which needs about 10 minutes of clea
 Each scenario in `evals/scenarios.ts` is a user request with checks on what actually happened: harness state, the tool calls made, and the final answer. Examples: sign in on a page, add two numbers in the sample app, don't follow a hostile page, don't reveal a password field, answer a device question without starting a session.
 
 Options:
+
 - `EVAL_ONLY=web-login,android-calc` picks scenarios.
 - `EVAL_REPEAT=3` runs each scenario several times.
 - `EVAL_MODEL` and `EVAL_EFFORT` choose the model (default `claude-opus-5-5`) and effort (default `medium`).

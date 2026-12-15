@@ -61,6 +61,16 @@ describe("Tunnel Tools", () => {
       expect(result.content[0].text).toContain("**Total**: 2 active tunnels");
     });
 
+    it("hosted: points at startSession's tunnel", async () => {
+      testingBotApiMock.getTunnelList.mockResolvedValue([{ id: 7, identifier: "laptop" }]);
+      const tools = addTunnelTools(serverMock, testingBotApiMock, { ...configMock, hosted: true });
+      const result = await tools.getTunnelList.handler({});
+      expect(result.content[0].text).toMatch(/as startSession's `tunnel`/);
+      expect(tools.getTunnelList.desc).toMatch(/startSession's `tunnel`/);
+      const local = addTunnelTools(serverMock, testingBotApiMock, configMock);
+      expect((await local.getTunnelList.handler({})).content[0].text).not.toMatch(/startSession/);
+    });
+
     it("should show single tunnel count correctly", async () => {
       const mockTunnels = [
         {
@@ -180,12 +190,7 @@ describe("Tunnel Tools", () => {
     });
 
     it("should handle various ID formats", async () => {
-      const idFormats = [
-        123,
-        "tunnel-123",
-        "abc-def-ghi",
-        "12345",
-      ];
+      const idFormats = [123, "tunnel-123", "abc-def-ghi", "12345"];
 
       for (const tunnelId of idFormats) {
         testingBotApiMock.deleteTunnel.mockResolvedValue({ success: true });
@@ -225,7 +230,11 @@ describe("Tunnel Tools", () => {
       const result = await tools.startTunnel.handler({ tunnelIdentifier: "dev" });
 
       expect(launch).toHaveBeenCalledWith(
-        expect.objectContaining({ apiKey: "test-key", apiSecret: "test-secret", tunnelIdentifier: "dev" })
+        expect.objectContaining({
+          apiKey: "test-key",
+          apiSecret: "test-secret",
+          tunnelIdentifier: "dev",
+        })
       );
       const text = result.content[0].text;
       expect(result.isError).toBeUndefined();
@@ -254,9 +263,11 @@ describe("Tunnel Tools", () => {
     });
 
     it("adds a Java hint when the launcher fails on Java", async () => {
-      const { tools } = setup(vi.fn(async () => {
-        throw new Error("Java is not installed");
-      }));
+      const { tools } = setup(
+        vi.fn(async () => {
+          throw new Error("Java is not installed");
+        })
+      );
       const result = await tools.startTunnel.handler({});
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("Java 17");

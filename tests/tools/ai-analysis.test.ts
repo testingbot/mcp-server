@@ -33,7 +33,9 @@ describe("AI analysis tools", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    serverMock = { tool: vi.fn((name, desc, schema, handler) => ({ name, desc, schema, handler })) };
+    serverMock = {
+      tool: vi.fn((name, desc, schema, handler) => ({ name, desc, schema, handler })),
+    };
     api = { request: vi.fn() };
   });
 
