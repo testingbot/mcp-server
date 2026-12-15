@@ -1,18 +1,19 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
-import { handleMCPError, isPrivateUrl, PRIVATE_URL_HINT, validateUrl } from "../lib/utils.js";
+import { handleMCPError, isPrivateUrl, privateUrlHint, validateUrl } from "../lib/utils.js";
+import { startTunnelHint } from "../lib/mode-text.js";
 import logger from "../lib/logger.js";
 
 export default function addScreenshotTools(
   server: any,
   testingBotApi: any,
-  _config: TestingBotConfig
+  config: TestingBotConfig
 ) {
   const tools: Record<string, any> = {};
 
   tools.takeScreenshot = server.tool(
     "takeScreenshot",
-    "Capture screenshots of one URL in several browsers and platforms at once, for a quick visual cross-browser check. Starts an asynchronous job on TestingBot and returns its screenshot ID right away; fetch the images with retrieveScreenshots after about a minute. Pick browsers with getBrowsers. localhost / private-network URLs go through the account's newest running tunnel; start one with startTunnel first, or the call is refused.",
+    `Capture screenshots of one URL in several browsers and platforms at once, for a quick visual cross-browser check. Starts an asynchronous job on TestingBot and returns its screenshot ID right away; fetch the images with retrieveScreenshots after about a minute. Pick browsers with getBrowsers. localhost / private-network URLs go through the account's newest running tunnel; ${startTunnelHint(config)} first, or the call is refused.`,
     {
       url: z.string().url().describe("The URL to screenshot"),
       browsers: z
@@ -67,7 +68,7 @@ export default function addScreenshotTools(
           }
           if (Array.isArray(tunnels) && tunnels.length === 0) {
             return {
-              content: [{ type: "text", text: `No screenshots taken. ${PRIVATE_URL_HINT}` }],
+              content: [{ type: "text", text: `No screenshots taken. ${privateUrlHint(config)}` }],
               isError: true,
             };
           }

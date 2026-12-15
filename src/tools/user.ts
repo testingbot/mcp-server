@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 
-export default function addUserTools(server: any, testingBotApi: any, _config: TestingBotConfig) {
+export default function addUserTools(server: any, testingBotApi: any, config: TestingBotConfig) {
   const tools: Record<string, any> = {};
+  const hosted = isHosted(config);
 
   tools.getUserInfo = server.tool(
     "getUserInfo",
-    "Show your own TestingBot account: name, email, company, plan, testing time left (seconds available) and concurrency limits for VMs and mobile devices. Read-only. Use it to check credentials work and whether enough minutes are left before starting tests. For other team members use getUsersInTeam; for team-wide concurrency use getTeam.",
+    `Show your own TestingBot account: name, email, company, plan, testing time left (seconds available) and concurrency limits for VMs and mobile devices. Read-only. Use it to check credentials work and whether enough minutes are left before starting tests.${hosted ? "" : " For other team members use getUsersInTeam; for team-wide concurrency use getTeam."}`,
     {},
     async () => {
       try {

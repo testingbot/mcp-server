@@ -2,6 +2,7 @@ import { z } from "zod";
 import path from "path";
 import fs from "fs";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted, startTunnelHint } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import {
   AppAutomateClient,
@@ -68,6 +69,9 @@ export default function addAppAutomateTools(
   const tools: Record<string, any> = {};
   // Lazily constructed so tb_login (which mutates config) is picked up.
   const client = () => new AppAutomateClient(config);
+  const projectIdHelp = isHosted(config)
+    ? "Project ID of the Espresso/XCUITest project (shown in the TestingBot dashboard)"
+    : "Project ID returned by uploadAppAutomateApp";
 
   tools.uploadAppAutomateApp = server.tool(
     "uploadAppAutomateApp",
@@ -101,7 +105,7 @@ export default function addAppAutomateTools(
     "Upload the test suite for an Espresso or XCUITest project: the instrumented test APK for Espresso, or the zipped XCUITest runner bundle (.zip) for XCUITest. Call it after uploadAppAutomateApp, with the `projectId` it returned, and before runAppAutomateTest. Returns a confirmation; the project is then ready for runAppAutomateTest.",
     {
       framework: frameworkSchema,
-      projectId: projectIdSchema.describe("Project ID returned by uploadAppAutomateApp"),
+      projectId: projectIdSchema.describe(projectIdHelp),
       localFilePath: z
         .string()
         .describe("Local path to the test suite (.apk for Espresso, .zip for XCUITest)"),
@@ -131,10 +135,10 @@ export default function addAppAutomateTools(
 
   tools.runAppAutomateTest = server.tool(
     "runAppAutomateTest",
-    "Start an Espresso or XCUITest run on a TestingBot device. Returns immediately with the run ID — it does NOT wait for completion. Poll with getAppAutomateRunStatus, then fetch getAppAutomateRunResults. If the app needs a localhost / private-network backend, start a tunnel first (startTunnel): the run uses the account's newest running tunnel. On Android, point the app at a hostname that resolves to 127.0.0.1 on the tunnel's machine (e.g. myapp.localtest.me), not localhost, which Android never proxies.",
+    `Start an Espresso or XCUITest run on a TestingBot device. Returns immediately with the run ID — it does NOT wait for completion. Poll with getAppAutomateRunStatus, then fetch getAppAutomateRunResults. If the app needs a localhost / private-network backend, ${startTunnelHint(config)} first: the run uses the account's newest running tunnel. On Android, point the app at a hostname that resolves to 127.0.0.1 on the tunnel's machine (e.g. myapp.localtest.me), not localhost, which Android never proxies.`,
     {
       framework: frameworkSchema,
-      projectId: projectIdSchema.describe("Project ID returned by uploadAppAutomateApp"),
+      projectId: projectIdSchema.describe(projectIdHelp),
       deviceName: z
         .string()
         .optional()

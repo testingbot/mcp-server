@@ -78,7 +78,9 @@ export function buildHostedTools(
     }),
   };
   const all: Record<string, ToolDef> = {};
-  for (const adder of ADDERS) Object.assign(all, (adder as any)(host, api, config));
+  // Shared tools word their descriptions and outputs for the hosted tool set.
+  const hostedConfig: TestingBotConfig = { ...config, hosted: true };
+  for (const adder of ADDERS) Object.assign(all, (adder as any)(host, api, hostedConfig));
   Object.assign(all, addSessionTools(registry, principal));
 
   const tools: Record<string, ToolDef> = {};

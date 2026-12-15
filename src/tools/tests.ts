@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { browserTool, isHosted } from "../lib/mode-text.js";
 import { handleMCPError, sanitizeSessionId } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 
-export default function addTestTools(server: any, testingBotApi: any, _config: TestingBotConfig) {
+export default function addTestTools(server: any, testingBotApi: any, config: TestingBotConfig) {
   const tools: Record<string, any> = {};
+  const hosted = isHosted(config);
   const testStatus = function (statusId: number) {
     switch (statusId) {
       case 1:
@@ -29,7 +31,7 @@ export default function addTestTools(server: any, testingBotApi: any, _config: T
 
   tools.getTests = server.tool(
     "getTests",
-    "List the account's most recent tests (newest first) with each test's session ID, name, status, browser, platform, video link and duration. Read-only. Start here to find a `sessionId` for getTestDetails, getFailureLogs, analyzeTestFailure, updateTest or deleteTest. For the tests of one CI build use getTestsForBuild. Paginate with `offset` / `limit` (default 10, max 100).",
+    `List the account's most recent tests (newest first) with each test's session ID, name, status, browser, platform, video link and duration. Read-only. Start here to find a \`sessionId\` for ${hosted ? "getTestDetails, getFailureLogs or updateTest" : "getTestDetails, getFailureLogs, analyzeTestFailure, updateTest or deleteTest"}. For the tests of one CI build use getTestsForBuild. Paginate with \`offset\` / \`limit\` (default 10, max 100).`,
     {
       offset: z
         .union([z.number(), z.string().transform(Number)])
@@ -146,7 +148,7 @@ export default function addTestTools(server: any, testingBotApi: any, _config: T
 
   tools.getTestDetails = server.tool(
     "getTestDetails",
-    "Show everything recorded for one test: name, status and status message, browser, platform and device, duration, build, extra data, and links to the video, screenshots, log files and test page. Read-only. Get `sessionId` from getTests, getTestsForBuild or a tb_openBrowser session. To read the log contents use getFailureLogs; for an explanation of a failure use analyzeTestFailure.",
+    `Show everything recorded for one test: name, status and status message, browser, platform and device, duration, build, extra data, and links to the video, screenshots, log files and test page. Read-only. Get \`sessionId\` from getTests, getTestsForBuild or a ${browserTool(config)} session. To read the log contents use getFailureLogs${hosted ? "" : "; for an explanation of a failure use analyzeTestFailure"}.`,
     {
       sessionId: z.string().describe("The session ID of the test"),
     },
@@ -283,7 +285,7 @@ export default function addTestTools(server: any, testingBotApi: any, _config: T
 
   tools.updateTest = server.tool(
     "updateTest",
-    "Change a test's metadata on TestingBot: its name, pass/fail status, build, or extra data (a JSON string). Only the fields you pass are changed. Use it to report a test's outcome after it ran, since TestingBot can't tell whether the assertions passed, or to group it into a build. Get `sessionId` from getTests or tb_openBrowser.",
+    `Change a test's metadata on TestingBot: its name, pass/fail status, build, or extra data (a JSON string). Only the fields you pass are changed. Use it to report a test's outcome after it ran, since TestingBot can't tell whether the assertions passed, or to group it into a build. Get \`sessionId\` from getTests or ${browserTool(config)}.`,
     {
       sessionId: z.string().describe("The session ID of the test to update"),
       name: z.string().optional().describe("New name for the test"),
@@ -353,7 +355,7 @@ export default function addTestTools(server: any, testingBotApi: any, _config: T
 
   tools.stopTest = server.tool(
     "stopTest",
-    "End a test that is still running, immediately, as if the client had quit; the test is kept with its video and logs up to that point. Use it to stop a stuck or runaway session that is using minutes. Get `sessionId` from getTests (running tests) or tb_listSessions. To end a session this server opened, prefer tb_closeBrowser. Returns a confirmation.",
+    `End a test that is still running, immediately, as if the client had quit; the test is kept with its video and logs up to that point. Use it to stop a stuck or runaway session that is using minutes. Get \`sessionId\` from getTests (running tests)${hosted ? ". To end a session started with startSession, use stopSession" : " or tb_listSessions. To end a session this server opened, prefer tb_closeBrowser"}. Returns a confirmation.`,
     {
       sessionId: z.string().describe("The session ID of the test to stop"),
     },

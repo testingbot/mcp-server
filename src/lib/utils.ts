@@ -87,6 +87,14 @@ export function isPrivateUrl(url: string): boolean {
 export const PRIVATE_URL_HINT =
   "This URL is on localhost or a private network, which TestingBot's cloud can only reach through a TestingBot Tunnel. Start one with startTunnel (or check getTunnelList).";
 
+// The same, for the hosted server, which cannot start a tunnel itself.
+export const HOSTED_PRIVATE_URL_HINT =
+  "This URL is on localhost or a private network, which TestingBot's cloud can only reach through a TestingBot Tunnel. The user starts one on their own computer (https://testingbot.com/support/other/tunnel); check getTunnelList.";
+
+export function privateUrlHint(config?: { hosted?: boolean } | null): string {
+  return config?.hosted ? HOSTED_PRIVATE_URL_HINT : PRIVATE_URL_HINT;
+}
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
