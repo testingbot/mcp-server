@@ -183,6 +183,8 @@ describe("catalogue for ChatGPT and Claude", () => {
     const { tools } = await client.listTools();
     for (const t of tools) expect(t.description!.length, t.name).toBeLessThanOrEqual(700);
     // Every chat turn carries the listing: keep it from creeping up unnoticed.
-    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(60_000);
+    // Raised from 60k for the agent actions (pressKey, navigate, hover,
+    // selectOption, manageTabs, handleDialog, scrollIntoView, waitFor).
+    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(75_000);
   });
 });

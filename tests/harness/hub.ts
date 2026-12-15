@@ -260,6 +260,10 @@ function chromeCaps(alwaysMatch: any) {
     capabilities: {
       alwaysMatch: {
         browserName: "chrome",
+        // Standard W3C capabilities reach the browser's driver as sent.
+        ...(alwaysMatch.unhandledPromptBehavior && {
+          unhandledPromptBehavior: alwaysMatch.unhandledPromptBehavior,
+        }),
         "goog:chromeOptions": {
           args,
           ...(process.env.CHROME_BIN && { binary: process.env.CHROME_BIN }),

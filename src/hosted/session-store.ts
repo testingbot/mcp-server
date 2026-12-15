@@ -19,6 +19,7 @@ export interface StoredEntry {
   elements: [string, unknown][];
   shotScale?: number;
   description: string;
+  tabs?: number; // browser tabs/windows open at the last look
 }
 
 export interface SessionStore {

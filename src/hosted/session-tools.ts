@@ -5,6 +5,7 @@ import { fenceUntrusted } from "./untrusted.js";
 import logger from "../lib/logger.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
+import { addSessionActionTools, dialogNotice, isAlertOpen } from "./session-actions.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
 //
@@ -30,7 +31,7 @@ export interface Principal {
   client?: string; // OAuth client id, for usage numbers
 }
 
-interface ElementTarget {
+export interface ElementTarget {
   webId?: string; // a W3C element reference
   x?: number; // centre, in pointer (viewport / window) units
   y?: number;
@@ -50,7 +51,7 @@ interface ElementTarget {
 export const STALE_ELEMENT =
   "The screen changed since that element id was listed (it is gone or moved). Call getSessionElements again and use the new id.";
 
-interface Entry {
+export interface Entry {
   handle: string;
   owner: string;
   kind: SessionKind;
@@ -66,6 +67,7 @@ interface Entry {
   // Pointer units per pixel of the last screenshot we returned.
   shotScale?: number;
   description: string;
+  tabs?: number; // browser tabs/windows open at the last look
 }
 
 export interface SessionToolsOptions {
@@ -158,6 +160,7 @@ export class SessionRegistry {
       elements: [...e.elements.entries()],
       shotScale: e.shotScale,
       description: e.description,
+      tabs: e.tabs,
     };
     await this.opts.store.save(stored, this.ttl(e));
   }
@@ -188,6 +191,7 @@ export class SessionRegistry {
       lastUsed: Math.max(stored.lastUsed, local?.lastUsed ?? 0),
       shotScale: stored.shotScale,
       description: stored.description,
+      tabs: stored.tabs,
       elements: new Map(stored.elements as [string, ElementTarget][]),
     });
     // The process that is starting it knows best while its start is pending.
@@ -374,6 +378,9 @@ export function buildCapabilities(args: any): {
       platform: "desktop",
       caps: {
         browserName: args.browserName || "chrome",
+        // Leave alert/confirm/prompt open for handleDialog; the default
+        // ("dismiss and notify") would answer them before the model sees them.
+        unhandledPromptBehavior: "ignore",
         ...(args.browserVersion ? { browserVersion: args.browserVersion } : {}),
         platformName: args.platform || "WIN11",
         "tb:options": tb,
@@ -777,12 +784,22 @@ export function addSessionTools(
   // Actions answer with what the screen shows now, so the model needs no extra
   // screenshot call (and no extra confirmation in clients that ask per call).
   async function afterAction(e: Entry, hub: HubClient, id: string, message: string, args: any) {
+    if (args.screenshot !== false) await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
+    // A link with target=_blank leaves the session on the old tab: say so.
+    if (e.kind !== "native") {
+      const handles = await hub.request("GET", hub.s(id, "/window/handles")).catch(() => null);
+      if (Array.isArray(handles)) {
+        if (handles.length > (e.tabs ?? 1))
+          message += ` A new tab or window opened (${handles.length} open); the session is still on the old one. Call manageTabs to list or switch.`;
+        e.tabs = handles.length;
+      }
+    }
     if (args.screenshot === false) return text(message);
-    await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
     try {
       return await screenshotContent(e, hub, id, message);
     } catch (err) {
       if (isEndedSession(err)) throw err;
+      if (isAlertOpen(err)) return text(`${message} ${await dialogNotice(hub, id)}`);
       return text(`${message} (No screenshot: ${hubMessage(err)})`);
     }
   }
@@ -792,7 +809,7 @@ export function addSessionTools(
     description:
       "Start an interactive TestingBot session and control it step by step: a desktop browser (WebDriver), a mobile browser on Android/iOS, or a native app (Appium), on real devices or emulators/simulators. " +
       "Pick devices with getDevices and browsers with getBrowsers. Real devices can take 1-3 minutes to start: if this returns status 'starting', call getSessionStatus until it is 'ready'. " +
-      "Then use getSessionScreenshot after every action, getSessionElements or findElements to target elements, tap, typeText, swipe, pressButton, openUrl. " +
+      "Then target elements with getSessionElements or findElements and act with tap, typeText, pressKey, selectOption, swipe, openUrl, navigate; waitFor slow pages; handleDialog answers alerts. " +
       "Uses the account's minutes; the session ends after 5 idle minutes or 30 minutes in total. Always call stopSession when done.",
     schema: {
       platform: z
@@ -1446,6 +1463,30 @@ export function addSessionTools(
     },
   };
 
+  // The target of an action: as for tap, with shorter descriptions (every
+  // tool's schema is sent to the client on each turn).
+  const targetArgs = {
+    elementId: z.string().optional().describe("Element id from getSessionElements/findElements."),
+    using: locatorArgs.using.describe("Locator strategy, as for tap."),
+    value: z.string().optional().describe("Locator value for `using`."),
+    x: z.number().optional().describe("x in the last screenshot's pixels."),
+    y: z.number().optional().describe("y in the last screenshot's pixels."),
+  };
+  Object.assign(
+    tools,
+    addSessionActionTools({
+      ready,
+      resolveTarget,
+      afterAction,
+      pointer,
+      sessionIdArg: handleArg,
+      screenshotArg,
+      targetArgs,
+      now: () => registry.opts.now(),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    })
+  );
+
   // Turn hub errors into tool errors the model can act on.
   for (const t of Object.values(tools)) {
     const inner = t.handler;
@@ -1465,6 +1506,11 @@ export function addSessionTools(
           (err.error === "stale element reference" || /stale element/i.test(err.message))
         ) {
           return fail(STALE_ELEMENT);
+        }
+        if (isAlertOpen(err) && principal && t.name !== "handleDialog") {
+          const e = registry.local(args?.sessionId, principal.sub);
+          if (e?.hubSessionId)
+            return fail(await dialogNotice(registry.client(principal.auth), e.hubSessionId));
         }
         if (isEndedSession(err) && principal) {
           const e = await registry.get(args?.sessionId, principal.sub).catch(() => undefined);

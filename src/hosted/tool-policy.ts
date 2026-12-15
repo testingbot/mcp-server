@@ -81,6 +81,14 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   pressButton: write("Press a button", { openWorld: true }),
   openUrl: write("Open a URL", { openWorld: true }),
   executeScript: write("Run JavaScript in the page", { openWorld: true, cost: 2 }),
+  pressKey: write("Press a key", { openWorld: true }),
+  navigate: write("Back, forward or reload", { openWorld: true }),
+  hover: write("Hover over an element", { openWorld: true }),
+  selectOption: write("Choose a dropdown option", { openWorld: true }),
+  manageTabs: write("List or switch tabs", { openWorld: true }),
+  handleDialog: write("Answer a dialog", { openWorld: true }),
+  scrollIntoView: write("Scroll to an element", { openWorld: true }),
+  waitFor: { ...read("Wait for the page"), openWorld: true },
   stopSession: write("Stop a session", { idempotent: true }),
 };
 
