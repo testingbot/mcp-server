@@ -6,6 +6,7 @@ import logger from "../lib/logger.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 import { addSessionActionTools, dialogNotice, isAlertOpen } from "./session-actions.js";
+import { addPageTools } from "./page-tools.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
 //
@@ -650,10 +651,14 @@ export function addSessionTools(
     preferInput = false
   ): Promise<ElementTarget> {
     if (args.elementId) {
-      const t = e.elements.get(String(args.elementId));
+      // Refs may come back as "@s12" or "ref=s12", as the snapshot prints them.
+      const key = String(args.elementId)
+        .trim()
+        .replace(/^@|^\[?ref=|\]$/g, "");
+      const t = e.elements.get(key);
       if (!t) {
         throw new Error(
-          `Unknown elementId ${args.elementId}. Element ids change with every getSessionElements or findElements call; list them again.`
+          `Unknown elementId ${args.elementId}. Ids are replaced by the next call of the tool that listed them (getSessionElements, findElements or getPageSnapshot); list them again.`
         );
       }
       if (t.webId === undefined && t.x === undefined)
@@ -807,9 +812,9 @@ export function addSessionTools(
   tools.startSession = {
     name: "startSession",
     description:
-      "Start an interactive TestingBot session and control it step by step: a desktop browser (WebDriver), a mobile browser on Android/iOS, or a native app (Appium), on real devices or emulators/simulators. " +
+      "Start an interactive TestingBot session and control it step by step: a desktop browser, a mobile browser on Android/iOS, or a native app, on real devices or emulators/simulators. " +
       "Pick devices with getDevices and browsers with getBrowsers. Real devices can take 1-3 minutes to start: if this returns status 'starting', call getSessionStatus until it is 'ready'. " +
-      "Then target elements with getSessionElements or findElements and act with tap, typeText, pressKey, selectOption, swipe, openUrl, navigate; waitFor slow pages; handleDialog answers alerts. " +
+      "Then read the screen with getPageSnapshot (web) or getSessionElements and act with tap, typeText, pressKey, selectOption, swipe, openUrl, navigate; waitFor slow pages; handleDialog answers alerts. " +
       "Uses the account's minutes; the session ends after 5 idle minutes or 30 minutes in total. Always call stopSession when done.",
     schema: {
       platform: z
@@ -1013,7 +1018,7 @@ export function addSessionTools(
   tools.getSessionElements = {
     name: "getSessionElements",
     description:
-      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements or findElements call; using one after the screen changed is refused rather than tapping the wrong thing.",
+      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements call; using one after the screen changed is refused rather than tapping the wrong thing. On web pages getPageSnapshot gives a fuller outline.",
     schema: {
       sessionId: handleArg,
       query: z
@@ -1023,7 +1028,7 @@ export function addSessionTools(
     },
     handler: async (args: any) => {
       const { e, hub, id } = await ready(args.sessionId);
-      e.elements.clear();
+      for (const k of [...e.elements.keys()]) if (k.startsWith("e")) e.elements.delete(k);
       const lines: string[] = [];
       if (e.kind === "native") {
         const xml = String(await hub.request("GET", hub.s(id, "/source")));
@@ -1111,7 +1116,7 @@ export function addSessionTools(
           hub.s(id, "/elements"),
           wireLocator(e.kind, String(args.using), String(args.value))
         )) ?? [];
-      e.elements.clear();
+      for (const k of [...e.elements.keys()]) if (k.startsWith("f")) e.elements.delete(k);
       const lines: string[] = [];
       for (const [i, f] of (found as any[]).slice(0, 20).entries()) {
         const webId = elementId(f);
@@ -1465,27 +1470,25 @@ export function addSessionTools(
 
   // The target of an action: as for tap, with shorter descriptions (every
   // tool's schema is sent to the client on each turn).
-  const targetArgs = {
+  const targetArgs: Record<string, any> = {
     elementId: z.string().optional().describe("Element id from getSessionElements/findElements."),
     using: locatorArgs.using.describe("Locator strategy, as for tap."),
     value: z.string().optional().describe("Locator value for `using`."),
     x: z.number().optional().describe("x in the last screenshot's pixels."),
     y: z.number().optional().describe("y in the last screenshot's pixels."),
   };
-  Object.assign(
-    tools,
-    addSessionActionTools({
-      ready,
-      resolveTarget,
-      afterAction,
-      pointer,
-      sessionIdArg: handleArg,
-      screenshotArg,
-      targetArgs,
-      now: () => registry.opts.now(),
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    })
-  );
+  const actionContext = {
+    ready,
+    resolveTarget,
+    afterAction,
+    pointer,
+    sessionIdArg: handleArg,
+    screenshotArg,
+    targetArgs,
+    now: () => registry.opts.now(),
+    sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+  };
+  Object.assign(tools, addSessionActionTools(actionContext), addPageTools(actionContext));
 
   // Turn hub errors into tool errors the model can act on.
   for (const t of Object.values(tools)) {
