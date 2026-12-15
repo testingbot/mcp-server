@@ -9,7 +9,8 @@ import { wireLocator, type ElementTarget, type Entry, type SessionKind } from ".
 // targets and "answer with a fresh screenshot" behaviour through ActionContext.
 
 export interface ActionContext {
-  ready(handle: string): Promise<{ e: Entry; hub: HubClient; id: string }>;
+  // acting: the call changes the device (refused while the user has control).
+  ready(handle: string, acting?: boolean): Promise<{ e: Entry; hub: HubClient; id: string }>;
   resolveTarget(
     e: Entry,
     hub: HubClient,
@@ -216,7 +217,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       screenshot: ctx.screenshotArg,
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const key = normalizeKey(args.key);
       if (!key)
         return fail(
@@ -316,7 +317,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       screenshot: ctx.screenshotArg,
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const action = String(args.action);
       if (e.kind === "native") {
         if (action !== "back" || e.platform !== "android")
@@ -340,7 +341,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       "Move the mouse over an element (elementId, locator, or x/y in the last screenshot) without clicking, to open hover menus or tooltips. Desktop browsers only: touch screens have no hover.",
     schema: { sessionId: ctx.sessionIdArg, ...ctx.targetArgs, screenshot: ctx.screenshotArg },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       if (e.kind !== "desktop")
         return fail("Touch screens have no hover; tap the element instead.");
       const t = await resolveTarget(e, hub, id, args);
@@ -365,7 +366,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       screenshot: ctx.screenshotArg,
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const notWeb = webOnly(e, "selectOption");
       if (notWeb) return fail(`${notWeb} In apps, tap the picker and then the option.`);
       const optionValue = args.optionValue;
@@ -415,7 +416,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       screenshot: ctx.screenshotArg,
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, args.action !== "list");
       const notWeb = webOnly(e, "manageTabs");
       if (notWeb) return fail(notWeb);
       const handles = ((await hub.request("GET", hub.s(id, "/window/handles"))) ?? []) as string[];
@@ -505,7 +506,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       screenshot: ctx.screenshotArg,
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, args.action !== "read");
       let said: unknown;
       try {
         said = await hub.request("GET", hub.s(id, "/alert/text"));
@@ -552,7 +553,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       screenshot: ctx.screenshotArg,
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const want = args.text !== undefined ? String(args.text) : undefined;
       if (e.kind === "native") {
         if (!want)

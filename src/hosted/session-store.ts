@@ -20,6 +20,8 @@ export interface StoredEntry {
   shotScale?: number;
   description: string;
   tabs?: number; // browser tabs/windows open at the last look
+  testId?: string; // the dashboard's id for the test (not the hub session id)
+  handoff?: { reason: string; since: number };
 }
 
 export interface SessionStore {

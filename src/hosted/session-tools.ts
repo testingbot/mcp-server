@@ -69,6 +69,11 @@ export interface Entry {
   shotScale?: number;
   description: string;
   tabs?: number; // browser tabs/windows open at the last look
+  // The dashboard's numeric id for the test: links use it, because the hub
+  // session id must stay out of the chat while the session runs.
+  testId?: string;
+  // The signed-in person has control (handOffToUser); actions are refused.
+  handoff?: { reason: string; since: number };
 }
 
 export interface SessionToolsOptions {
@@ -162,6 +167,8 @@ export class SessionRegistry {
       shotScale: e.shotScale,
       description: e.description,
       tabs: e.tabs,
+      testId: e.testId,
+      handoff: e.handoff,
     };
     await this.opts.store.save(stored, this.ttl(e));
   }
@@ -193,6 +200,8 @@ export class SessionRegistry {
       shotScale: stored.shotScale,
       description: stored.description,
       tabs: stored.tabs,
+      testId: stored.testId ?? local?.testId,
+      handoff: stored.handoff,
       elements: new Map(stored.elements as [string, ElementTarget][]),
     });
     // The process that is starting it knows best while its start is pending.
@@ -345,6 +354,20 @@ const locatorArgs = {
 
 export function testUrl(hubSessionId: string) {
   return `https://testingbot.com/members/tests/${encodeURIComponent(hubSessionId)}`;
+}
+
+export const DASHBOARD_URL = "https://testingbot.com/members";
+
+// The test's page in the user's dashboard, by its numeric id: while the
+// session runs it shows the live view, afterwards the recording.
+export function dashboardTestUrl(testId: string | number) {
+  return `${DASHBOARD_URL}/tests/${encodeURIComponent(String(testId))}`;
+}
+
+export interface SessionLinkOptions {
+  // The dashboard's numeric id of the test a hub session belongs to
+  // (GET /v1/tests/:sessionId with the caller's token).
+  lookupTestId?: (hubSessionId: string) => Promise<string | number | undefined | null>;
 }
 
 function describeTarget(args: any): string {
@@ -582,7 +605,8 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
 
 export function addSessionTools(
   registry: SessionRegistry,
-  principal: Principal | null
+  principal: Principal | null,
+  links: SessionLinkOptions = {}
 ): Record<string, ToolDef> {
   const tools: Record<string, ToolDef> = {};
   const need = (): Principal => {
@@ -590,7 +614,26 @@ export function addSessionTools(
     return principal;
   };
 
-  async function ready(handle: string): Promise<{ e: Entry; hub: HubClient; id: string }> {
+  // The test's dashboard page. While the session runs the link must not carry
+  // the hub session id (it drives the session), so it waits for the numeric id.
+  async function dashboardUrl(e: Entry, live: boolean): Promise<string | undefined> {
+    if (!e.hubSessionId) return undefined;
+    if (!e.testId && links.lookupTestId) {
+      try {
+        const id = await links.lookupTestId(e.hubSessionId);
+        if (id !== undefined && id !== null && /^\d+$/.test(String(id))) e.testId = String(id);
+      } catch {
+        /* the test row can lag the session start by a moment */
+      }
+    }
+    if (e.testId) return dashboardTestUrl(e.testId);
+    return live ? undefined : testUrl(e.hubSessionId);
+  }
+
+  async function ready(
+    handle: string,
+    acting = false
+  ): Promise<{ e: Entry; hub: HubClient; id: string }> {
     const p = need();
     registry.prune();
     const e = await registry.get(handle, p.sub, p.auth);
@@ -604,6 +647,11 @@ export function addSessionTools(
     }
     if (e.state === "failed") throw new Error(`The session could not start: ${e.error}`);
     if (e.state === "stopped" || !e.hubSessionId) throw new Error("This session has been stopped.");
+    if (acting && e.handoff) {
+      throw new Error(
+        "The user has control of this session (handOffToUser). Wait until they say they are done, then call handOffToUser with action 'resume'. Screenshots and reading the page still work."
+      );
+    }
     e.lastUsed = registry.opts.now();
     return { e, hub: registry.client(p.auth), id: e.hubSessionId };
   }
@@ -813,8 +861,9 @@ export function addSessionTools(
     name: "startSession",
     description:
       "Start an interactive TestingBot session and control it step by step: a desktop browser, a mobile browser on Android/iOS, or a native app, on real devices or emulators/simulators. " +
-      "Pick devices with getDevices and browsers with getBrowsers. Real devices can take 1-3 minutes to start: if this returns status 'starting', call getSessionStatus until it is 'ready'. " +
-      "Then read the screen with getPageSnapshot (web) or getSessionElements and act with tap, typeText, pressKey, selectOption, swipe, openUrl, navigate; waitFor slow pages; handleDialog answers alerts. " +
+      "Pick devices with getDevices, browsers with getBrowsers. Real devices take 1-3 minutes: while status is 'starting', call getSessionStatus. " +
+      "Then read the screen with getPageSnapshot (web) or getSessionElements and act with tap, typeText, pressKey, selectOption, swipe, openUrl, navigate; waitFor slow pages. " +
+      "liveView is where the user can watch; handOffToUser for logins, CAPTCHAs and payments. " +
       "Uses the account's minutes; the session ends after 5 idle minutes or 30 minutes in total. Always call stopSession when done.",
     schema: {
       platform: z
@@ -960,14 +1009,30 @@ export function addSessionTools(
     }
     if (e.state === "failed")
       return fail(`The session could not start (${e.description}): ${e.error}`);
-    if (e.state === "stopped")
-      return text(JSON.stringify({ sessionId: e.handle, status: "stopped" }));
+    if (e.state === "stopped") {
+      const replay = await dashboardUrl(e, false);
+      return text(
+        JSON.stringify({
+          sessionId: e.handle,
+          status: "stopped",
+          ...(replay ? { recording: replay } : {}),
+        })
+      );
+    }
     const hub = registry.client(auth);
+    const live = await dashboardUrl(e, true);
     const info = {
       sessionId: e.handle,
       status: "ready",
       kind: e.kind,
       target: e.description,
+      // The signed-in user can watch it there, and take over.
+      liveView: live ?? `${DASHBOARD_URL} (open the running test there)`,
+      ...(e.handoff
+        ? {
+            userHasControl: `since ${Math.round((registry.opts.now() - e.handoff.since) / 60_000)} min (${e.handoff.reason}); call handOffToUser with action 'resume' when they are done`,
+          }
+        : {}),
       ...(e.error ? { warning: e.error } : {}),
     };
     try {
@@ -1154,7 +1219,7 @@ export function addSessionTools(
       y: z.number().optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const t = await resolveTarget(e, hub, id, args);
       const webId = t.webId;
       if (webId) {
@@ -1211,7 +1276,7 @@ export function addSessionTools(
       submit: z.boolean().optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       let webId: string | undefined;
       if (args.elementId || (args.using && args.value)) {
         const t = await resolveTarget(e, hub, id, args, true);
@@ -1270,7 +1335,7 @@ export function addSessionTools(
       toY: z.number().optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       if (e.kind !== "native" && args.direction) {
         const dy = args.direction === "up" ? 1 : args.direction === "down" ? -1 : 0;
         const dx = args.direction === "left" ? 1 : args.direction === "right" ? -1 : 0;
@@ -1341,7 +1406,7 @@ export function addSessionTools(
       button: z.enum(["home", "back", "enter", "landscape", "portrait"]),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const b = args.button;
       if (b === "landscape" || b === "portrait") {
         if (e.platform === "desktop") return fail("Desktop browsers cannot rotate.");
@@ -1393,7 +1458,7 @@ export function addSessionTools(
     description: "Open a URL in the session's browser, or a deep link in a native app session.",
     schema: { sessionId: handleArg, url: z.string(), screenshot: screenshotArg },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       const url = String(args.url);
       const scheme = /^([a-z][\w+.-]*):/i.exec(url)?.[1]?.toLowerCase();
       if (!scheme || !/^[a-z][\w+.-]*:\/\//i.test(url))
@@ -1417,7 +1482,7 @@ export function addSessionTools(
       args: z.array(z.any()).optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id } = await ready(args.sessionId, true);
       if (e.kind === "native") return fail("executeScript only works in browser sessions.");
       if (/^\s*mobile\s*:/i.test(String(args.script)))
         return fail("Appium mobile: commands are not available here.");
@@ -1459,11 +1524,81 @@ export function addSessionTools(
         }
       }
       e.state = "stopped";
+      e.handoff = undefined;
+      const replay = await dashboardUrl(e, false);
       await registry.save(e);
       return text(
-        e.hubSessionId
-          ? `Session stopped. Video and logs: ${testUrl(e.hubSessionId)}`
+        replay
+          ? `Session stopped. The recording (video, screenshots, logs and every command) is at ${replay}; the video can take a minute to appear.`
           : "Session stopped."
+      );
+    },
+  };
+
+  const HANDOFF_STEP: Record<string, string> = {
+    login: "Sign in to the site.",
+    captcha: "Solve the CAPTCHA or bot check.",
+    "2fa": "Enter the verification code (2FA / one-time code).",
+    payment: "Enter the payment details and confirm the payment.",
+    other: "Do the step described below.",
+  };
+
+  tools.handOffToUser = {
+    name: "handOffToUser",
+    description:
+      "Hand the session to the signed-in person for a step you must not or cannot do: signing in, a CAPTCHA, a 2FA code, a payment, a consent screen. Never ask for passwords, codes or card numbers in the chat. action 'start' returns a dashboard link and steps to pass on to the person; your actions are refused until you call it again with action 'resume', after they say they are done (screenshots and page reads keep working meanwhile).",
+    schema: {
+      sessionId: handleArg,
+      action: z.enum(["start", "resume"]),
+      reason: z
+        .enum(["login", "captcha", "2fa", "payment", "other"])
+        .optional()
+        .describe("What the person needs to do (start)."),
+      instructions: z
+        .string()
+        .max(300)
+        .optional()
+        .describe(
+          "One or two sentences for the person, e.g. 'Sign in with your work account, then stop on the inbox page.'"
+        ),
+    },
+    handler: async (args: any) => {
+      const { e, hub, id } = await ready(args.sessionId);
+      if (args.action === "resume") {
+        if (!e.handoff) return fail("The session was not handed over; carry on.");
+        const mins = Math.max(0, Math.round((registry.opts.now() - e.handoff.since) / 60_000));
+        e.handoff = undefined;
+        return afterAction(
+          e,
+          hub,
+          id,
+          `You have control again (the user had it for ${mins} min). Check the screen before carrying on.`,
+          {}
+        );
+      }
+      const reason = HANDOFF_STEP[args.reason] ? String(args.reason) : "other";
+      e.handoff = { reason, since: registry.opts.now() };
+      const url = await dashboardUrl(e, true);
+      const where = url
+        ? `Open ${url}`
+        : `Open ${DASHBOARD_URL} and click the running test (it is at the top of the list)`;
+      const idleMin = Math.round(IDLE_TIMEOUT_S / 60);
+      const step = [
+        HANDOFF_STEP[reason],
+        args.instructions ? String(args.instructions).slice(0, 300) : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return text(
+        [
+          "Handed over. Pass these steps on to the user:",
+          `1. ${where} (signed in to TestingBot). It shows this session live.`,
+          '2. Click "Transfer to Live Session" to use the browser or device with your own mouse and keyboard.',
+          `3. ${step}`,
+          '4. When you are done, close that tab and say so here. Do not click "Stop test", "Breakpoint/Pause" or the Live session\'s stop button: each of them ends or freezes the session.',
+          `TestingBot ends a session after about ${idleMin} minutes without commands from you, so the user should finish within that.`,
+          "When they say they are done, call handOffToUser with action 'resume'.",
+        ].join("\n")
       );
     },
   };
@@ -1517,12 +1652,15 @@ export function addSessionTools(
         }
         if (isEndedSession(err) && principal) {
           const e = await registry.get(args?.sessionId, principal.sub).catch(() => undefined);
+          let replay: string | undefined;
           if (e) {
             e.state = "stopped";
+            e.handoff = undefined;
+            replay = await dashboardUrl(e, false).catch(() => undefined);
             await registry.save(e).catch(() => null);
           }
           return fail(
-            "This session has ended: TestingBot closes a session after 5 idle minutes or 30 minutes in total. Start a new one with startSession."
+            `This session has ended: TestingBot closes a session after 5 idle minutes or 30 minutes in total, or when it is stopped from the dashboard. Start a new one with startSession.${replay ? ` Its recording: ${replay}` : ""}`
           );
         }
         return fail(hubMessage(err));

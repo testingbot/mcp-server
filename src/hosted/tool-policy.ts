@@ -91,6 +91,7 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   waitFor: { ...read("Wait for the page"), openWorld: true },
   getPageSnapshot: { ...read("Page outline with refs"), openWorld: true },
   getPageText: { ...read("Read the page text"), openWorld: true },
+  handOffToUser: write("Hand the session to the user", { idempotent: true }),
   stopSession: write("Stop a session", { idempotent: true }),
 };
 
