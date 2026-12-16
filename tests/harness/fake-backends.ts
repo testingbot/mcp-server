@@ -143,6 +143,14 @@ export async function startFakeApi() {
       res.end(JSON.stringify(FAKE_DEVICES));
       return;
     }
+    // A test's details: the dashboard id the live-view links use.
+    const test = /^\/v1\/tests\/([^/?]+)/.exec(req.url ?? "");
+    if (test && req.method === "GET") {
+      res.end(
+        JSON.stringify({ id: 4242, session_id: decodeURIComponent(test[1]), state: "RUNNING" })
+      );
+      return;
+    }
     if (req.url?.startsWith("/v1/user")) {
       res.end(JSON.stringify({ first_name: "Harness", plan: "Pro", max_concurrent: 5 }));
       return;
