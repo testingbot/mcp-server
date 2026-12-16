@@ -139,6 +139,11 @@ export async function startFakeApi() {
       res.writeHead(401).end('{"error":"Not authorized"}');
       return;
     }
+    // The account's tunnels (startSession's tunnel by numeric ID).
+    if (req.url?.startsWith("/v1/tunnel/list")) {
+      res.end(JSON.stringify([{ id: 7, identifier: "harness-laptop", state: "READY" }]));
+      return;
+    }
     if (req.url?.startsWith("/v1/devices")) {
       res.end(JSON.stringify(FAKE_DEVICES));
       return;

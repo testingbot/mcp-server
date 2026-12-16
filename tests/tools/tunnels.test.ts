@@ -61,6 +61,16 @@ describe("Tunnel Tools", () => {
       expect(result.content[0].text).toContain("**Total**: 2 active tunnels");
     });
 
+    it("hosted: points at startSession's tunnel", async () => {
+      testingBotApiMock.getTunnelList.mockResolvedValue([{ id: 7, identifier: "laptop" }]);
+      const tools = addTunnelTools(serverMock, testingBotApiMock, { ...configMock, hosted: true });
+      const result = await tools.getTunnelList.handler({});
+      expect(result.content[0].text).toMatch(/as startSession's `tunnel`/);
+      expect(tools.getTunnelList.desc).toMatch(/startSession's `tunnel`/);
+      const local = addTunnelTools(serverMock, testingBotApiMock, configMock);
+      expect((await local.getTunnelList.handler({})).content[0].text).not.toMatch(/startSession/);
+    });
+
     it("should show single tunnel count correctly", async () => {
       const mockTunnels = [
         {

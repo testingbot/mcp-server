@@ -93,7 +93,7 @@ describe("buildCapabilities", () => {
       platformName: "WIN11",
     });
     expect(caps["appium:deviceName"]).toBeUndefined();
-    expect(caps["tb:options"]).toMatchObject({ idletimeout: 300, maxduration: 1800 });
+    expect(caps["tb:options"]).toMatchObject({ idletimeout: 900, maxduration: 3600 });
   });
 
   it("mobile browsers go through Appium, real device by default", () => {
@@ -341,7 +341,7 @@ describe("a session the hub has ended", () => {
     ended = true;
     const out = await tools.getSessionScreenshot.handler({ sessionId });
     expect(out.isError).toBe(true);
-    expect(textOf(out)).toMatch(/has ended.*5 idle minutes/);
+    expect(textOf(out)).toMatch(/has ended.*after 15 idle minutes/);
     expect(textOf(await tools.tap.handler({ sessionId, x: 1, y: 1 }))).toMatch(/stopped/);
   });
 });
