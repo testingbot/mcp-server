@@ -20,6 +20,29 @@ export const PAGES: Record<string, string> = {
      <a href="/pricing" id="footer-pricing">Footer pricing</a>`
   ),
   "/pricing": page("Pricing", `<h1>Pricing</h1><a href="/">Home</a>`),
+  // An accessibility outline and readable text (page-tools.ts).
+  "/article": page(
+    "Article",
+    `<header><nav aria-label="Main"><a href="/">Home</a> <a href="/pricing">Pricing</a></nav></header>
+     <main>
+       <h1>Release notes</h1>
+       <p>Version <b>2.0</b> adds dark mode.</p>
+       <ul><li>Faster sync</li><li>New <a href="/pricing">plans</a></li></ul>
+       <table><tr><th>Plan</th><th>Price</th></tr><tr><td>Pro</td><td>$10</td></tr></table>
+       <form aria-label="Subscribe" onsubmit="event.preventDefault();document.getElementById('done').textContent='Subscribed '+document.getElementById('mail').value">
+         <label for="mail">Email</label><input id="mail" type="email" required>
+         <label><input type="checkbox" id="news" checked> Newsletter</label>
+         <input type="password" value="s3cret" aria-label="Password">
+         <button type="submit">Subscribe</button>
+       </form>
+       <p id="done"></p>
+       <p style="display:none">Hidden text</p>
+       <button id="add" onclick="const b=document.createElement('button');b.textContent='Added';document.getElementById('done').before(b)">Add a button</button>
+       <tb-card></tb-card>
+       <p>${"Long paragraph. ".repeat(800)}</p>
+     </main>
+     <script>customElements.define('tb-card',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'}).innerHTML='<button>Shadow action</button>'}})</script>`
+  ),
   "/login": page(
     "Sign in",
     `<h1>Sign in</h1>

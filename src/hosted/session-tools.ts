@@ -11,6 +11,7 @@ import {
 import logger from "../lib/logger.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
+import "./page-tools.js"; // registers getPageSnapshot and getPageText
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
 //
@@ -656,10 +657,14 @@ export function addSessionTools(
     preferInput = false
   ): Promise<ElementTarget> {
     if (args.elementId) {
-      const t = e.elements.get(String(args.elementId));
+      // Refs may come back as "@s12" or "ref=s12", as the snapshot prints them.
+      const key = String(args.elementId)
+        .trim()
+        .replace(/^@|^\[?ref=|\]$/g, "");
+      const t = e.elements.get(key);
       if (!t) {
         throw new Error(
-          `Unknown elementId ${args.elementId}. Element ids change with every getSessionElements or findElements call; list them again.`
+          `Unknown elementId ${args.elementId}. Ids are replaced by the next call of the tool that listed them (getSessionElements, findElements or getPageSnapshot); list them again.`
         );
       }
       if (t.webId === undefined && t.x === undefined)
@@ -1041,7 +1046,7 @@ export function addSessionTools(
   tools.getSessionElements = {
     name: "getSessionElements",
     description:
-      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements or findElements call; using one after the screen changed is refused rather than tapping the wrong thing.",
+      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements call; using one after the screen changed is refused rather than tapping the wrong thing. On web pages getPageSnapshot gives a fuller outline.",
     schema: {
       sessionId: handleArg,
       query: z
@@ -1051,7 +1056,7 @@ export function addSessionTools(
     },
     handler: async (args: any) => {
       const { e, hub, id } = await ready(args.sessionId);
-      e.elements.clear();
+      for (const k of [...e.elements.keys()]) if (k.startsWith("e")) e.elements.delete(k);
       const lines: string[] = [];
       if (e.kind === "native") {
         const xml = String(await hub.request("GET", hub.s(id, "/source")));
@@ -1139,7 +1144,7 @@ export function addSessionTools(
           hub.s(id, "/elements"),
           wireLocator(e.kind, String(args.using), String(args.value))
         )) ?? [];
-      e.elements.clear();
+      for (const k of [...e.elements.keys()]) if (k.startsWith("f")) e.elements.delete(k);
       const lines: string[] = [];
       for (const [i, f] of (found as any[]).slice(0, 20).entries()) {
         const webId = elementId(f);
