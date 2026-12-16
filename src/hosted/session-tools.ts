@@ -10,6 +10,7 @@ import {
 } from "./session-extensions.js";
 import logger from "../lib/logger.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
+import { dialogNotice, isAlertOpen, noteNewTabs } from "./session-actions.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
@@ -384,6 +385,9 @@ export function buildCapabilities(args: any): {
       platform: "desktop",
       caps: {
         browserName: args.browserName || "chrome",
+        // Leave alert/confirm/prompt open for handleDialog; the default
+        // ("dismiss and notify") would answer them before the model sees them.
+        unhandledPromptBehavior: "ignore",
         ...(args.browserVersion ? { browserVersion: args.browserVersion } : {}),
         platformName: args.platform || "WIN11",
         "tb:options": tb,
@@ -790,12 +794,14 @@ export function addSessionTools(
   // Actions answer with what the screen shows now, so the model needs no extra
   // screenshot call (and no extra confirmation in clients that ask per call).
   async function afterAction(e: Entry, hub: HubClient, id: string, message: string, args: any) {
+    if (args.screenshot !== false) await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
+    message = await noteNewTabs(e, hub, id, message);
     if (args.screenshot === false) return text(message);
-    await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
     try {
       return await screenshotContent(e, hub, id, message);
     } catch (err) {
       if (isEndedSession(err)) throw err;
+      if (isAlertOpen(err)) return text(`${message} ${await dialogNotice(hub, id)}`);
       return text(`${message} (No screenshot: ${hubMessage(err)})`);
     }
   }
@@ -1546,6 +1552,12 @@ export function addSessionTools(
           (err.error === "stale element reference" || /stale element/i.test(err.message))
         ) {
           return fail(STALE_ELEMENT);
+        }
+        // An open alert blocks every command: say what it says and how to answer.
+        if (isAlertOpen(err) && principal && t.name !== "handleDialog") {
+          const e = registry.local(args?.sessionId, principal.sub);
+          if (e?.hubSessionId)
+            return fail(await dialogNotice(registry.client(principal.auth), e.hubSessionId));
         }
         if (isEndedSession(err) && principal) {
           const e = await registry.get(args?.sessionId, principal.sub).catch(() => undefined);
