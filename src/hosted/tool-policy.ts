@@ -93,6 +93,16 @@ export const HOSTED_DESTRUCTIVE_TOOLS: Record<string, HostedToolPolicy> = {
   deleteTunnel: write("Stop and delete a tunnel", { destructive: true, idempotent: true }),
 };
 
+// Session features in their own files (session-extensions.ts) add their tools'
+// policies when they are loaded.
+export function registerHostedTools(policies: Record<string, HostedToolPolicy>) {
+  for (const [name, policy] of Object.entries(policies)) {
+    if (HOSTED_TOOLS[name] || HOSTED_DESTRUCTIVE_TOOLS[name])
+      throw new Error(`Tool policy for ${name} exists already`);
+    HOSTED_TOOLS[name] = policy;
+  }
+}
+
 export function hostedToolPolicies(
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, HostedToolPolicy> {

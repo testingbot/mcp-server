@@ -2,8 +2,15 @@ import crypto from "crypto";
 import { z } from "zod";
 import sharp from "sharp";
 import { fenceUntrusted } from "./untrusted.js";
+import {
+  runInTool,
+  sessionFeatures,
+  toolInUse,
+  type SessionContext,
+} from "./session-extensions.js";
 import logger from "../lib/logger.js";
 import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
+import { dialogNotice, isAlertOpen, noteNewTabs } from "./session-actions.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
@@ -30,7 +37,7 @@ export interface Principal {
   client?: string; // OAuth client id, for usage numbers
 }
 
-interface ElementTarget {
+export interface ElementTarget {
   webId?: string; // a W3C element reference
   x?: number; // centre, in pointer (viewport / window) units
   y?: number;
@@ -50,7 +57,7 @@ interface ElementTarget {
 export const STALE_ELEMENT =
   "The screen changed since that element id was listed (it is gone or moved). Call getSessionElements again and use the new id.";
 
-interface Entry {
+export interface Entry {
   handle: string;
   owner: string;
   kind: SessionKind;
@@ -66,6 +73,8 @@ interface Entry {
   // Pointer units per pixel of the last screenshot we returned.
   shotScale?: number;
   description: string;
+  // State of the features in session-extensions.ts (featureData).
+  data?: Record<string, any>;
 }
 
 export interface SessionToolsOptions {
@@ -158,6 +167,7 @@ export class SessionRegistry {
       elements: [...e.elements.entries()],
       shotScale: e.shotScale,
       description: e.description,
+      data: e.data,
     };
     await this.opts.store.save(stored, this.ttl(e));
   }
@@ -188,6 +198,7 @@ export class SessionRegistry {
       lastUsed: Math.max(stored.lastUsed, local?.lastUsed ?? 0),
       shotScale: stored.shotScale,
       description: stored.description,
+      data: stored.data ?? local?.data,
       elements: new Map(stored.elements as [string, ElementTarget][]),
     });
     // The process that is starting it knows best while its start is pending.
@@ -374,6 +385,9 @@ export function buildCapabilities(args: any): {
       platform: "desktop",
       caps: {
         browserName: args.browserName || "chrome",
+        // Leave alert/confirm/prompt open for handleDialog; the default
+        // ("dismiss and notify") would answer them before the model sees them.
+        unhandledPromptBehavior: "ignore",
         ...(args.browserVersion ? { browserVersion: args.browserVersion } : {}),
         platformName: args.platform || "WIN11",
         "tb:options": tb,
@@ -574,7 +588,9 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
 
 export function addSessionTools(
   registry: SessionRegistry,
-  principal: Principal | null
+  principal: Principal | null,
+  // The caller's TestingBot API client, for features that need it.
+  api?: any
 ): Record<string, ToolDef> {
   const tools: Record<string, ToolDef> = {};
   const need = (): Principal => {
@@ -596,6 +612,7 @@ export function addSessionTools(
     }
     if (e.state === "failed") throw new Error(`The session could not start: ${e.error}`);
     if (e.state === "stopped" || !e.hubSessionId) throw new Error("This session has been stopped.");
+    for (const f of sessionFeatures()) await f.beforeUse?.(e, toolInUse());
     e.lastUsed = registry.opts.now();
     return { e, hub: registry.client(p.auth), id: e.hubSessionId };
   }
@@ -777,12 +794,14 @@ export function addSessionTools(
   // Actions answer with what the screen shows now, so the model needs no extra
   // screenshot call (and no extra confirmation in clients that ask per call).
   async function afterAction(e: Entry, hub: HubClient, id: string, message: string, args: any) {
+    if (args.screenshot !== false) await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
+    message = await noteNewTabs(e, hub, id, message);
     if (args.screenshot === false) return text(message);
-    await new Promise((r) => setTimeout(r, ACTION_SETTLE_MS));
     try {
       return await screenshotContent(e, hub, id, message);
     } catch (err) {
       if (isEndedSession(err)) throw err;
+      if (isAlertOpen(err)) return text(`${message} ${await dialogNotice(hub, id)}`);
       return text(`${message} (No screenshot: ${hubMessage(err)})`);
     }
   }
@@ -790,8 +809,10 @@ export function addSessionTools(
   tools.startSession = {
     name: "startSession",
     description:
-      "Start an interactive TestingBot session and control it step by step: a desktop browser (WebDriver), a mobile browser on Android/iOS, or a native app (Appium), on real devices or emulators/simulators. " +
-      "Pick devices with getDevices and browsers with getBrowsers. Real devices can take 1-3 minutes to start: if this returns status 'starting', call getSessionStatus until it is 'ready'. " +
+      // Kept short: features append a sentence each (below), and clients cut
+      // long descriptions.
+      "Start a TestingBot session to drive step by step: a desktop browser, or a mobile browser or app on a real or emulated Android/iOS device. " +
+      "Real devices take 1-3 min: while 'starting', call getSessionStatus. " +
       "Then use getSessionScreenshot after every action, getSessionElements or findElements to target elements, tap, typeText, swipe, pressButton, openUrl. " +
       "Uses the account's minutes; the session ends after 5 idle minutes or 30 minutes in total. Always call stopSession when done.",
     schema: {
@@ -923,6 +944,28 @@ export function addSessionTools(
     },
   };
 
+  async function featureFields(e: Entry, state: "ready" | "stopped") {
+    const out: Record<string, unknown> = {};
+    for (const f of sessionFeatures()) {
+      try {
+        Object.assign(out, await f.statusFields?.(e, state, context));
+      } catch {
+        /* a feature's extra fields never break the status */
+      }
+    }
+    return out;
+  }
+
+  // The recording's link: a feature's (e.g. by the dashboard's test id), else
+  // the test page by hub session id once the session is over.
+  async function recordingUrl(e: Entry, fallback: boolean): Promise<string | undefined> {
+    for (const f of sessionFeatures()) {
+      const url = await f.recordingUrl?.(e, context).catch(() => undefined);
+      if (url) return url;
+    }
+    return fallback && e.hubSessionId ? testUrl(e.hubSessionId) : undefined;
+  }
+
   async function statusResult(e: Entry, auth: HubAuth) {
     if (e.state === "starting") {
       const s = Math.round((registry.opts.now() - e.startedAt) / 1000);
@@ -938,14 +981,22 @@ export function addSessionTools(
     }
     if (e.state === "failed")
       return fail(`The session could not start (${e.description}): ${e.error}`);
-    if (e.state === "stopped")
-      return text(JSON.stringify({ sessionId: e.handle, status: "stopped" }));
+    if (e.state === "stopped") {
+      return text(
+        JSON.stringify({
+          sessionId: e.handle,
+          status: "stopped",
+          ...(await featureFields(e, "stopped")),
+        })
+      );
+    }
     const hub = registry.client(auth);
     const info = {
       sessionId: e.handle,
       status: "ready",
       kind: e.kind,
       target: e.description,
+      ...(await featureFields(e, "ready")),
       ...(e.error ? { warning: e.error } : {}),
     };
     try {
@@ -1438,18 +1489,54 @@ export function addSessionTools(
       }
       e.state = "stopped";
       await registry.save(e);
-      return text(
-        e.hubSessionId
-          ? `Session stopped. Video and logs: ${testUrl(e.hubSessionId)}`
-          : "Session stopped."
-      );
+      const recording = await recordingUrl(e, true);
+      return text(recording ? `Session stopped. Video and logs: ${recording}` : "Session stopped.");
     },
   };
+
+  // Tools of the features in session-extensions.ts.
+  const targetArgs: Record<string, z.ZodTypeAny> = {
+    elementId: z.string().optional().describe("Element id from getSessionElements/findElements."),
+    using: locatorArgs.using.describe("Locator strategy, as for tap."),
+    value: z.string().optional().describe("Locator value for `using`."),
+    x: z.number().optional().describe("x in the last screenshot's pixels."),
+    y: z.number().optional().describe("y in the last screenshot's pixels."),
+  };
+  const context: SessionContext = {
+    ready,
+    resolveTarget,
+    afterAction,
+    pointer,
+    sessionIdArg: handleArg,
+    screenshotArg,
+    targetArgs,
+    principal,
+    api,
+    now: () => registry.opts.now(),
+    sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+  };
+  for (const f of sessionFeatures()) {
+    if (f.hint) tools.startSession.description += ` ${f.hint}`;
+    for (const [name, t] of Object.entries(f.tools?.(context) ?? {})) {
+      if (tools[name]) throw new Error(`Session feature ${f.name}: tool ${name} exists already`);
+      tools[name] = t;
+    }
+  }
 
   // Turn hub errors into tool errors the model can act on.
   for (const t of Object.values(tools)) {
     const inner = t.handler;
-    t.handler = async (args: any) => {
+    t.handler = (args: any) =>
+      runInTool(t.name, async () => {
+        const call: { ended?: Entry } = {};
+        const out: any = await handle(args, call);
+        // A session that ended on the hub: where its recording is.
+        const recording = call.ended && (await recordingUrl(call.ended, false).catch(() => ""));
+        if (recording && out?.content?.[0]?.type === "text")
+          out.content[0].text += ` Its recording: ${recording}`;
+        return out;
+      });
+    const handle = async (args: any, call: { ended?: Entry }) => {
       // Element ids, screenshot scale and last use go back to the store.
       const persist = async () => {
         if (!registry.shared || !principal || !args?.sessionId || t.name === "startSession") return;
@@ -1466,11 +1553,18 @@ export function addSessionTools(
         ) {
           return fail(STALE_ELEMENT);
         }
+        // An open alert blocks every command: say what it says and how to answer.
+        if (isAlertOpen(err) && principal && t.name !== "handleDialog") {
+          const e = registry.local(args?.sessionId, principal.sub);
+          if (e?.hubSessionId)
+            return fail(await dialogNotice(registry.client(principal.auth), e.hubSessionId));
+        }
         if (isEndedSession(err) && principal) {
           const e = await registry.get(args?.sessionId, principal.sub).catch(() => undefined);
           if (e) {
             e.state = "stopped";
             await registry.save(e).catch(() => null);
+            call.ended = e;
           }
           return fail(
             "This session has ended: TestingBot closes a session after 5 idle minutes or 30 minutes in total. Start a new one with startSession."

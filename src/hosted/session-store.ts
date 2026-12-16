@@ -19,6 +19,7 @@ export interface StoredEntry {
   elements: [string, unknown][];
   shotScale?: number;
   description: string;
+  data?: Record<string, unknown>; // features' state (session-extensions.ts)
 }
 
 export interface SessionStore {
