@@ -106,7 +106,8 @@ describe("Android native app", () => {
 
     const stop = await call("stopSession", { sessionId: sid });
     expect(textOf(stop)).toMatch(/Session stopped/);
-    expect(textOf(stop)).toContain(`https://testingbot.com/members/tests/${hubId}`);
+    // By the dashboard id from the API, not the hub session id.
+    expect(textOf(stop)).toContain("https://testingbot.com/members/tests/4242");
     expect(h.hub.deleted).toContain(hubId);
     const after = await call("getSessionScreenshot", { sessionId: sid });
     expect(after.isError).toBe(true);

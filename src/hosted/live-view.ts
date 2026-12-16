@@ -1,0 +1,166 @@
+import { z } from "zod";
+import { IDLE_TIMEOUT_S, testUrl, type Entry } from "./session-tools.js";
+import {
+  featureData,
+  registerSessionFeature,
+  type SessionContext,
+  type SessionToolDef,
+} from "./session-extensions.js";
+import { HOSTED_TOOLS, registerHostedTools } from "./tool-policy.js";
+
+// Watching a session, handing it to the signed-in person, and its recording.
+//
+// The test's page in the user's dashboard (/members/tests/<id>) shows a
+// running test live, with "Transfer to Live Session" to take it over with
+// mouse and keyboard, and the recording once it is over. The link uses the
+// dashboard's numeric test id: the hub session id drives the session and must
+// stay out of the chat while it runs.
+
+export const DASHBOARD_URL = "https://testingbot.com/members";
+
+export function dashboardTestUrl(testId: string | number) {
+  return `${DASHBOARD_URL}/tests/${encodeURIComponent(String(testId))}`;
+}
+
+const text = (t: string) => ({ content: [{ type: "text", text: t }] });
+const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
+
+interface Handoff {
+  reason: string;
+  since: number;
+}
+
+// The dashboard's id of the session's test (GET /v1/tests/:sessionId with the
+// caller's token), looked up once. The test row can lag the start a moment.
+async function testId(e: Entry, ctx: SessionContext): Promise<string | undefined> {
+  const data = featureData(e);
+  if (data.testId) return data.testId;
+  if (!e.hubSessionId || !ctx.api?.getTestDetails) return undefined;
+  try {
+    const id = (await ctx.api.getTestDetails(e.hubSessionId))?.id;
+    if (id !== undefined && id !== null && /^\d+$/.test(String(id))) data.testId = String(id);
+  } catch {
+    /* not there yet */
+  }
+  return data.testId;
+}
+
+async function liveUrl(e: Entry, ctx: SessionContext) {
+  const id = await testId(e, ctx);
+  return id ? dashboardTestUrl(id) : undefined;
+}
+
+// Tools that change the device wait while the user has control; looking does not.
+const ALWAYS_ALLOWED = new Set(["handOffToUser", "stopSession", "startSession"]);
+function acts(tool: string) {
+  return !ALWAYS_ALLOWED.has(tool) && HOSTED_TOOLS[tool]?.scope === "mcp:write";
+}
+
+const HANDOFF_STEP: Record<string, string> = {
+  login: "Sign in to the site.",
+  captcha: "Solve the CAPTCHA or bot check.",
+  "2fa": "Enter the verification code (2FA / one-time code).",
+  payment: "Enter the payment details and confirm the payment.",
+  other: "Do the step described below.",
+};
+
+export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToolDef> {
+  return {
+    handOffToUser: {
+      name: "handOffToUser",
+      description:
+        "Hand the session to the signed-in person for a step you must not or cannot do: signing in, a CAPTCHA, a 2FA code, a payment, a consent screen. Never ask for passwords, codes or card numbers in the chat. action 'start' returns a dashboard link and steps to pass on to the person; your actions are refused until you call it again with action 'resume', after they say they are done (screenshots and reading the screen keep working meanwhile).",
+      schema: {
+        sessionId: ctx.sessionIdArg,
+        action: z.enum(["start", "resume"]),
+        reason: z
+          .enum(["login", "captcha", "2fa", "payment", "other"])
+          .optional()
+          .describe("What the person needs to do (start)."),
+        instructions: z
+          .string()
+          .max(300)
+          .optional()
+          .describe(
+            "One or two sentences for the person, e.g. 'Sign in with your work account, then stop on the inbox page.'"
+          ),
+      },
+      handler: async (args: any) => {
+        const { e, hub, id } = await ctx.ready(args.sessionId);
+        const data = featureData(e);
+        if (args.action === "resume") {
+          const h = data.handoff as Handoff | undefined;
+          if (!h) return fail("The session was not handed over; carry on.");
+          const mins = Math.max(0, Math.round((ctx.now() - h.since) / 60_000));
+          delete data.handoff;
+          return ctx.afterAction(
+            e,
+            hub,
+            id,
+            `You have control again (the user had it for ${mins} min). Check the screen before carrying on.`,
+            {}
+          );
+        }
+        const reason = HANDOFF_STEP[args.reason] ? String(args.reason) : "other";
+        data.handoff = { reason, since: ctx.now() } satisfies Handoff;
+        const url = await liveUrl(e, ctx);
+        const where = url
+          ? `Open ${url}`
+          : `Open ${DASHBOARD_URL} and click the running test (it is at the top of the list)`;
+        const idleMin = Math.round(IDLE_TIMEOUT_S / 60);
+        const step = [
+          HANDOFF_STEP[reason],
+          args.instructions ? String(args.instructions).slice(0, 300) : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return text(
+          [
+            "Handed over. Pass these steps on to the user:",
+            `1. ${where} (signed in to TestingBot). It shows this session live.`,
+            '2. Click "Transfer to Live Session" to use the browser or device with your own mouse and keyboard.',
+            `3. ${step}`,
+            '4. When you are done, close that tab and say so here. Do not click "Stop test", "Breakpoint/Pause" or the Live session\'s stop button: each of them ends or freezes the session.',
+            `TestingBot ends a session after about ${idleMin} minutes without commands from you, so the user should finish within that.`,
+            "When they say they are done, call handOffToUser with action 'resume'.",
+          ].join("\n")
+        );
+      },
+    },
+  };
+}
+
+registerHostedTools({
+  handOffToUser: { scope: "mcp:write", title: "Hand the session to the user", idempotent: true },
+});
+
+registerSessionFeature({
+  name: "live-view",
+  hint: "The user can watch at liveView; handOffToUser for logins, CAPTCHAs, payments.",
+  tools: (ctx) => addLiveViewTools(ctx),
+  beforeUse(e, tool) {
+    if (featureData(e).handoff && acts(tool)) {
+      throw new Error(
+        "The user has control of this session (handOffToUser). Wait until they say they are done, then call handOffToUser with action 'resume'. Screenshots and reading the screen still work."
+      );
+    }
+  },
+  async statusFields(e, state, ctx) {
+    if (state === "stopped") {
+      // Over: the hub session id no longer drives anything.
+      const url = (await liveUrl(e, ctx)) ?? (e.hubSessionId ? testUrl(e.hubSessionId) : undefined);
+      return url ? { recording: url } : {};
+    }
+    const h = featureData(e).handoff as Handoff | undefined;
+    return {
+      // Where the signed-in user can watch it, and take over.
+      liveView: (await liveUrl(e, ctx)) ?? `${DASHBOARD_URL} (open the running test there)`,
+      ...(h
+        ? {
+            userHasControl: `since ${Math.round((ctx.now() - h.since) / 60_000)} min (${h.reason}); call handOffToUser with action 'resume' when they are done`,
+          }
+        : {}),
+    };
+  },
+  recordingUrl: (e, ctx) => liveUrl(e, ctx),
+});
