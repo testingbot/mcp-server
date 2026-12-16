@@ -58,7 +58,7 @@ describe("Android native app", () => {
       platformName: "Android",
       "appium:automationName": "UiAutomator2",
       "appium:app": "tb://calc-apk",
-      "tb:options": { realDevice: true, idletimeout: 300, maxduration: 1800, build: "Hosted MCP" },
+      "tb:options": { realDevice: true, idletimeout: 900, maxduration: 3600, build: "Hosted MCP" },
     });
 
     const els = textOf(await call("getSessionElements", { sessionId: sid }));
@@ -313,7 +313,7 @@ describe("slow starts and hub failures", () => {
     h.hub.faults.ended.add(h.hub.created.at(-1)!.id);
     const r = await call("getSessionScreenshot", { sessionId: sid });
     expect(r.isError).toBe(true);
-    expect(textOf(r)).toMatch(/session has ended.*5 idle minutes/s);
+    expect(textOf(r)).toMatch(/session has ended.*after 15 idle minutes/s);
     expect(textOf(await call("getSessionStatus", { sessionId: sid }))).toMatch(/stopped/);
   });
 
