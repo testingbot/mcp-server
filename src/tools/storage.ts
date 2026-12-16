@@ -2,6 +2,7 @@ import { z } from "zod";
 import path from "path";
 import fs from "fs";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 
@@ -94,12 +95,9 @@ function validateRemoteUploadUrl(input: string): string {
   return parsed.toString();
 }
 
-export default function addStorageTools(
-  server: any,
-  testingBotApi: any,
-  _config: TestingBotConfig
-) {
+export default function addStorageTools(server: any, testingBotApi: any, config: TestingBotConfig) {
   const tools: Record<string, any> = {};
+  const hosted = isHosted(config);
 
   tools.uploadFile = server.tool(
     "uploadFile",
@@ -130,7 +128,7 @@ export default function addStorageTools(
 
   tools.uploadRemoteFile = server.tool(
     "uploadRemoteFile",
-    "Have TestingBot download an app file (.apk, .ipa or .zip) from a public http(s) URL into its storage, and return its `tb://` app URL for `appium:app`. Use it when the build is on a web server or CI artifact URL instead of this machine (for local files use uploadFile). The URL must be reachable from the internet without login. Each call stores a new copy.",
+    `Have TestingBot download an app file (.apk, .ipa or .zip) from a public http(s) URL into its storage, and return its \`tb://\` app URL for ${hosted ? "startSession's `app`" : "`appium:app`"}. Use it when the build is on a web server or CI artifact URL${hosted ? "" : " instead of this machine (for local files use uploadFile)"}. The URL must be reachable from the internet without login. Each call stores a new copy.`,
     {
       remoteUrl: z.string().url().describe("Remote URL of the file to upload"),
     },
@@ -158,7 +156,7 @@ export default function addStorageTools(
 
   tools.getStorageFiles = server.tool(
     "getStorageFiles",
-    "List the app files in the account's TestingBot storage, newest first, with each file's name, `tb://` app URL, type, version and upload time. Read-only. Use it to reuse an uploaded app instead of uploading it again, or to find the app URL for deleteStorageFile. Paginate with `offset` / `limit` (default 10, max 100).",
+    `List the app files in the account's TestingBot storage, newest first, with each file's name, \`tb://\` app URL, type, version and upload time. Read-only. Use it to reuse an uploaded app instead of uploading it again, or to find the app URL${hosted ? " for startSession's `app`" : " for deleteStorageFile"}. Paginate with \`offset\` / \`limit\` (default 10, max 100).`,
     {
       offset: z
         .union([z.number(), z.string().transform(Number)])

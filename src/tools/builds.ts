@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 
-export default function addBuildTools(server: any, testingBotApi: any, _config: TestingBotConfig) {
+export default function addBuildTools(server: any, testingBotApi: any, config: TestingBotConfig) {
   const tools: Record<string, any> = {};
+  const hosted = isHosted(config);
 
   tools.getBuilds = server.tool(
     "getBuilds",
-    "List the account's builds (groups of tests that share a build name), newest first, with each build's name, ID, number of tests and creation date. Read-only. Use it to find a `buildId` for getTestsForBuild or deleteBuild. To list individual tests regardless of build, use getTests. Paginate with `offset` / `limit` (default 10, max 100).",
+    `List the account's builds (groups of tests that share a build name), newest first, with each build's name, ID, number of tests and creation date. Read-only. Use it to find a \`buildId\` for getTestsForBuild${hosted ? "" : " or deleteBuild"}. To list individual tests regardless of build, use getTests. Paginate with \`offset\` / \`limit\` (default 10, max 100).`,
     {
       offset: z
         .union([z.number(), z.string().transform(Number)])
@@ -63,7 +65,7 @@ export default function addBuildTools(server: any, testingBotApi: any, _config: 
 
   tools.getTestsForBuild = server.tool(
     "getTestsForBuild",
-    "List every test in one build, with each test's session ID, status, browser, platform and duration. Read-only. Get `buildId` from getBuilds. Use it to review a CI run as a whole, e.g. to find the failed tests; then open a single test with getTestDetails, getFailureLogs or analyzeTestFailure.",
+    `List every test in one build, with each test's session ID, status, browser, platform and duration. Read-only. Get \`buildId\` from getBuilds. Use it to review a CI run as a whole, e.g. to find the failed tests; then open a single test with getTestDetails${hosted ? " or getFailureLogs" : ", getFailureLogs or analyzeTestFailure"}.`,
     {
       buildId: z
         .union([z.number(), z.string().transform(Number)])

@@ -3,6 +3,7 @@ import path from "path";
 import fs from "fs";
 import { zipSync } from "fflate";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import {
   AppAutomateClient,
@@ -118,6 +119,9 @@ function formatRun(run: MaestroRunInfo): string {
 // Static syntax reference served by the maestroCheatSheet tool. Kept in-code
 // (not fetched) so it works offline and costs one cheap call for agents
 // writing flow YAML.
+const UPLOAD_STEP = "1. `uploadMaestroApp` (.apk/.aab/.ipa) → projectId";
+const HOSTED_UPLOAD_STEP =
+  "1. `listMaestroProjects` → projectId (the app itself is uploaded in the TestingBot dashboard or with the local npx @testingbot/mcp-server)";
 const MAESTRO_CHEAT_SHEET = `## Maestro Flow Cheat Sheet
 
 A flow file is YAML: a header, \`---\`, then a list of commands.
@@ -169,7 +173,7 @@ env:
 \`\`\`
 
 ### Running on TestingBot
-1. \`uploadMaestroApp\` (.apk/.aab/.ipa) → projectId
+${UPLOAD_STEP}
 2. \`uploadMaestroFlows\` (directory, zip, or inline YAML — subflows keep relative paths)
 3. \`runMaestroTest\` — pick device (wildcards like "Pixel [8-9]"), \`realDevice: true\` for physical devices, \`env\` to override flow env vars, \`shardSplit\` for parallelism
 4. \`getMaestroRunStatus\` → \`getMaestroFlowDetails\` (errors, screenshots, video) → fix → \`retryMaestroRun\`
@@ -184,13 +188,26 @@ export default function addMaestroTools(
   const tools: Record<string, any> = {};
   // Lazily constructed so tb_login (which mutates config) is picked up.
   const client = () => new AppAutomateClient(config);
+  const hosted = isHosted(config);
+  const projectIdHelp = hosted
+    ? "Project ID from listMaestroProjects"
+    : "Project ID returned by uploadMaestroApp";
 
   tools.maestroCheatSheet = server.tool(
     "maestroCheatSheet",
     "Get a Maestro flow YAML syntax reference: file structure, commands, selectors, and the TestingBot run workflow. Call this before writing or fixing Maestro flows.",
     {},
     async () => {
-      return { content: [{ type: "text", text: MAESTRO_CHEAT_SHEET }] };
+      return {
+        content: [
+          {
+            type: "text",
+            text: hosted
+              ? MAESTRO_CHEAT_SHEET.replace(UPLOAD_STEP, HOSTED_UPLOAD_STEP)
+              : MAESTRO_CHEAT_SHEET,
+          },
+        ],
+      };
     }
   );
 
@@ -240,7 +257,7 @@ export default function addMaestroTools(
       projectId: z
         .union([z.number(), z.string().transform(Number)])
         .pipe(z.number().int().positive())
-        .describe("Project ID returned by uploadMaestroApp"),
+        .describe(projectIdHelp),
       flowsPath: z
         .string()
         .optional()
@@ -291,7 +308,7 @@ export default function addMaestroTools(
       projectId: z
         .union([z.number(), z.string().transform(Number)])
         .pipe(z.number().int().positive())
-        .describe("Project ID returned by uploadMaestroApp"),
+        .describe(projectIdHelp),
       platformName: z.enum(["Android", "iOS"]).describe("Mobile platform to run on"),
       deviceName: z
         .string()
@@ -330,13 +347,15 @@ export default function addMaestroTools(
         .max(4)
         .optional()
         .describe(
-          "Up to 4 companion app URLs (tb:// from uploadMaestroCompanionApp, or http(s)://) installed alongside the app under test"
+          hosted
+            ? "Up to 4 companion app URLs (tb:// from getStorageFiles or uploadRemoteFile, or http(s)://) installed alongside the app under test"
+            : "Up to 4 companion app URLs (tb:// from uploadMaestroCompanionApp, or http(s)://) installed alongside the app under test"
         ),
       tunnelIdentifier: z
         .string()
         .optional()
         .describe(
-          "Identifier of a running TestingBot Tunnel (from startTunnel) for the app to reach localhost / private-network backends through. Without it the account's newest running tunnel, if any, is used. On Android, `localhost` / `127.0.0.1` never go through the tunnel: in flows and app config, use a hostname that resolves to 127.0.0.1 on the tunnel's machine instead, e.g. http://myapp.localtest.me:3000."
+          "Identifier of a running TestingBot Tunnel (from getTunnelList) for the app to reach localhost / private-network backends through. Without it the account's newest running tunnel, if any, is used. On Android, `localhost` / `127.0.0.1` never go through the tunnel: in flows and app config, use a hostname that resolves to 127.0.0.1 on the tunnel's machine instead, e.g. http://myapp.localtest.me:3000."
         ),
     },
     async (args: {

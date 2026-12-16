@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError, sanitizeSessionId } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 
@@ -44,12 +45,13 @@ function selectLines(content: string, failuresOnly: boolean): string {
   return [...new Set(matches)].join("\n---\n");
 }
 
-export default function addLogTools(server: any, testingBotApi: any, _config: TestingBotConfig) {
+export default function addLogTools(server: any, testingBotApi: any, config: TestingBotConfig) {
   const tools: Record<string, any> = {};
+  const hosted = isHosted(config);
 
   tools.getFailureLogs = server.tool(
     "getFailureLogs",
-    "Download a test's log files (selenium, browser console, chrome, vm, appium) and return their text, one section per log. Read-only. Use it to see the raw evidence of why a test failed; `failuresOnly: true` keeps only error, exception and stack-trace lines with one line of context. Each log is cut to its last `maxBytesPerLog` bytes. For an explanation instead of raw logs use analyzeTestFailure.",
+    `Download a test's log files (selenium, browser console, chrome, vm, appium) and return their text, one section per log. Read-only. Use it to see the raw evidence of why a test failed; \`failuresOnly: true\` keeps only error, exception and stack-trace lines with one line of context. Each log is cut to its last \`maxBytesPerLog\` bytes.${hosted ? "" : " For an explanation instead of raw logs use analyzeTestFailure."}`,
     {
       sessionId: z.string().min(1).describe("The session ID of the test"),
       logTypes: z

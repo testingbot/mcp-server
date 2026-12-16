@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
-import { handleMCPError, isPrivateUrl, PRIVATE_URL_HINT, validateUrl } from "../lib/utils.js";
+import { handleMCPError, isPrivateUrl, privateUrlHint, validateUrl } from "../lib/utils.js";
+import { browserTool } from "../lib/mode-text.js";
 import logger from "../lib/logger.js";
 
 enum PlatformType {
@@ -25,7 +26,7 @@ const DesktopLiveArgsShape = {
     .pipe(z.number().int().positive())
     .optional()
     .describe(
-      "Numeric ID of a running TestingBot Tunnel (from startTunnel or getTunnelList) to route the session through. Needed for localhost / private-network URLs."
+      "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
     ),
 };
 
@@ -41,7 +42,7 @@ const MobileLiveArgsShape = {
     .pipe(z.number().int().positive())
     .optional()
     .describe(
-      "Numeric ID of a running TestingBot Tunnel (from startTunnel or getTunnelList) to route the session through. Needed for localhost / private-network URLs."
+      "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
     ),
 };
 
@@ -244,20 +245,20 @@ async function buildLiveSessionUrl(args: LiveArgs, testingBotApi: any): Promise<
 
 // Tunnel line for the session summary, plus a warning when a local URL is opened
 // without one (it would fail to load in the cloud browser).
-function tunnelNote(url: string, tunnelId?: number): string {
+function tunnelNote(url: string, tunnelId: number | undefined, config: TestingBotConfig): string {
   if (tunnelId) return `- Tunnel: ${tunnelId}\n\n`;
   if (isPrivateUrl(url)) {
-    return `> ⚠️ ${PRIVATE_URL_HINT} Then pass its numeric ID as \`tunnelId\`.\n\n`;
+    return `> ⚠️ ${privateUrlHint(config)} Then pass its numeric ID as \`tunnelId\`.\n\n`;
   }
   return "";
 }
 
-export default function addLiveTools(server: any, testingBotApi: any, _config: TestingBotConfig) {
+export default function addLiveTools(server: any, testingBotApi: any, config: TestingBotConfig) {
   const tools: Record<string, any> = {};
 
   tools.startLiveSession = server.tool(
     "startLiveSession",
-    "Create a link that opens a live (manual, interactive) testing session in the user's TestingBot dashboard, for a person to test by hand. It starts nothing by itself: the user opens the link, checks the browser or device shown and presses Start. Works for desktop browsers and Android/iOS emulators; for agent-driven automation use tb_openBrowser instead. For localhost / private-network URLs, start a tunnel with startTunnel and pass its numeric ID as `tunnelId`. Returns the link and the chosen configuration.",
+    `Create a link that opens a live (manual, interactive) testing session in the user's TestingBot dashboard, for a person to test by hand. It starts nothing by itself: the user opens the link, checks the browser or device shown and presses Start. Works for desktop browsers and Android/iOS emulators; for agent-driven automation use ${browserTool(config)} instead. For localhost / private-network URLs, pass the numeric ID of a running tunnel (getTunnelList) as \`tunnelId\`. Returns the link and the chosen configuration.`,
     {
       platformType: z
         .enum([PlatformType.Desktop, PlatformType.Mobile])
@@ -288,7 +289,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
         .pipe(z.number().int().positive())
         .optional()
         .describe(
-          "Numeric ID of a running TestingBot Tunnel (from startTunnel or getTunnelList) to route the session through. Needed for localhost / private-network URLs."
+          "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
         ),
     },
     async (args: any) => {
@@ -319,7 +320,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
           formattedOutput += `- Browser: ${desktopArgs.desiredBrowser} ${desktopArgs.desiredBrowserVersion || "latest"}\n`;
           formattedOutput += `- OS: ${desktopArgs.desiredOS} ${desktopArgs.desiredOSVersion}\n`;
           formattedOutput += `- URL: ${desktopArgs.desiredURL}\n\n`;
-          formattedOutput += tunnelNote(desktopArgs.desiredURL, desktopArgs.tunnelId);
+          formattedOutput += tunnelNote(desktopArgs.desiredURL, desktopArgs.tunnelId, config);
         } else {
           const mobileArgs = validatedArgs as MobileLiveArgs;
           formattedOutput += `**Configuration:**\n`;
@@ -327,7 +328,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
           formattedOutput += `- Device: ${mobileArgs.desiredDevice}\n`;
           formattedOutput += `- OS: ${mobileArgs.desiredOS} ${mobileArgs.desiredOSVersion}\n`;
           formattedOutput += `- URL: ${mobileArgs.desiredURL}\n\n`;
-          formattedOutput += tunnelNote(mobileArgs.desiredURL, mobileArgs.tunnelId);
+          formattedOutput += tunnelNote(mobileArgs.desiredURL, mobileArgs.tunnelId, config);
         }
 
         formattedOutput += `**Instructions:**\n`;
@@ -352,7 +353,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
 
   tools.startDesktopLiveSession = server.tool(
     "startDesktopLiveSession",
-    "Create a link that opens a live (manual) session in a desktop browser in the user's TestingBot dashboard; the same as startLiveSession with platformType 'desktop'. Starts nothing by itself: the user opens the link and presses Start. `desiredOS` + `desiredOSVersion` pick the platform (e.g. Windows 11, Mac Sonoma). For localhost / private-network URLs pass `tunnelId` from startTunnel. For agent-driven automation use tb_openBrowser instead.",
+    `Create a link that opens a live (manual) session in a desktop browser in the user's TestingBot dashboard; the same as startLiveSession with platformType 'desktop'. Starts nothing by itself: the user opens the link and presses Start. \`desiredOS\` + \`desiredOSVersion\` pick the platform (e.g. Windows 11, Mac Sonoma). For localhost / private-network URLs pass \`tunnelId\` from getTunnelList. For agent-driven automation use ${browserTool(config)} instead.`,
     {
       desiredURL: z.string().url().describe("The URL to open in the browser"),
       desiredOS: z
@@ -372,7 +373,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
         .pipe(z.number().int().positive())
         .optional()
         .describe(
-          "Numeric ID of a running TestingBot Tunnel (from startTunnel or getTunnelList) to route the session through. Needed for localhost / private-network URLs."
+          "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
         ),
     },
     async (args: Omit<DesktopLiveArgs, "platformType">) => {
@@ -390,7 +391,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
         formattedOutput += `- Browser: ${args.desiredBrowser} ${args.desiredBrowserVersion || "latest"}\n`;
         formattedOutput += `- OS: ${args.desiredOS} ${args.desiredOSVersion}\n`;
         formattedOutput += `- URL: ${args.desiredURL}\n\n`;
-        formattedOutput += tunnelNote(args.desiredURL, args.tunnelId);
+        formattedOutput += tunnelNote(args.desiredURL, args.tunnelId, config);
         formattedOutput += `Click the URL above to start your interactive testing session.`;
 
         return {
@@ -409,7 +410,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
 
   tools.startMobileLiveSession = server.tool(
     "startMobileLiveSession",
-    "Create a link that opens a live (manual) session on an Android emulator or iOS simulator in the user's TestingBot dashboard; the same as startLiveSession with platformType 'mobile'. Starts nothing by itself: the user opens the link and presses Start. The device must exist in getBrowsers (type 'mobile'); if no emulator matches, the error lists the available versions. Real devices are started from the dashboard. For localhost / private-network URLs pass `tunnelId` from startTunnel.",
+    "Create a link that opens a live (manual) session on an Android emulator or iOS simulator in the user's TestingBot dashboard; the same as startLiveSession with platformType 'mobile'. Starts nothing by itself: the user opens the link and presses Start. The device must exist in getBrowsers (type 'mobile'); if no emulator matches, the error lists the available versions. Real devices are started from the dashboard. For localhost / private-network URLs pass `tunnelId` from getTunnelList.",
     {
       desiredURL: z.string().url().describe("The URL to open in the mobile browser"),
       desiredOS: z.enum(["android", "ios"]).describe("Mobile platform (android or ios)"),
@@ -420,7 +421,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
         .pipe(z.number().int().positive())
         .optional()
         .describe(
-          "Numeric ID of a running TestingBot Tunnel (from startTunnel or getTunnelList) to route the session through. Needed for localhost / private-network URLs."
+          "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
         ),
     },
     async (args: Omit<MobileLiveArgs, "platformType">) => {
@@ -438,7 +439,7 @@ export default function addLiveTools(server: any, testingBotApi: any, _config: T
         formattedOutput += `- Device: ${args.desiredDevice}\n`;
         formattedOutput += `- OS: ${args.desiredOS} ${args.desiredOSVersion}\n`;
         formattedOutput += `- URL: ${args.desiredURL}\n\n`;
-        formattedOutput += tunnelNote(args.desiredURL, args.tunnelId);
+        formattedOutput += tunnelNote(args.desiredURL, args.tunnelId, config);
         formattedOutput += `Click the URL above to start your interactive mobile testing session.`;
 
         return {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import addBrowserTools from "../../src/tools/browsers.js";
+import addBrowserTools, { collapseVersions } from "../../src/tools/browsers.js";
 
 describe("Browser Tools", () => {
   let serverMock: any;
@@ -75,7 +75,10 @@ describe("Browser Tools", () => {
       const mobile = (await tools.getBrowsers.handler({ type: "mobile" })).content[0].text;
       expect(testingBotApiMock.getBrowsers).toHaveBeenCalledWith();
       expect(mobile).toContain("Pixel 8");
-      expect(mobile).toContain("5466");
+      // Browser IDs are in the detailed listing.
+      const detailed = (await tools.getBrowsers.handler({ type: "mobile", format: "detailed" }))
+        .content[0].text;
+      expect(detailed).toContain("5466");
       expect(mobile).not.toContain("WIN11");
 
       const web = (await tools.getBrowsers.handler({ type: "web" })).content[0].text;
@@ -128,8 +131,8 @@ describe("Browser Tools", () => {
       expect(testingBotApiMock.getDevices).toHaveBeenCalled();
       expect(result.content[0].text).toContain("iPhone 14");
       expect(result.content[0].text).toContain("Samsung Galaxy S23");
-      expect(result.content[0].text).toContain("**Available**: Yes");
-      expect(result.content[0].text).toContain("**Available**: No");
+      expect(result.content[0].text).toContain("iPhone 14 · iOS 16.0 · ID device-1 · available");
+      expect(result.content[0].text).toContain("Samsung Galaxy S23 · Android 13.0 · ID device-2 · in use");
     });
 
     it("should handle errors gracefully", async () => {
@@ -141,5 +144,78 @@ describe("Browser Tools", () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("Failed to get devices");
     });
+  });
+});
+
+describe("browser catalog size and filters", () => {
+  // The real catalog: every version of every browser on every platform.
+  const catalog: any[] = [];
+  for (const platform of ["WIN11", "WIN10", "SEQUOIA", "SONOMA", "LINUX", "VISTA"]) {
+    for (const name of ["googlechrome", "firefox", "microsoftedge", "opera"]) {
+      for (let v = 40; v <= 159; v++)
+        catalog.push({ name, platform, version: String(v), browser_id: 10000 + v });
+      catalog.push({ name, platform, version: "beta", browser_id: 1 });
+    }
+  }
+  for (let i = 0; i < 120; i++) {
+    catalog.push({
+      name: "safari",
+      platform: "SONOMA",
+      platformName: "iOS",
+      deviceName: `iPhone ${i}`,
+      version: "18.0",
+      browser_id: 20000 + i,
+    });
+    catalog.push({
+      name: "chrome",
+      platform: "ANDROID",
+      platformName: "Android",
+      deviceName: `Pixel ${i}`,
+      version: "15.0",
+      browser_id: 30000 + i,
+    });
+  }
+  const tools = () =>
+    addBrowserTools(
+      { tool: (name: string, desc: string, schema: any, handler: any) => ({ name, desc, handler }) },
+      { getBrowsers: async () => catalog },
+      { "testingbot-key": "", "testingbot-secret": "", hosted: true }
+    );
+  const run = async (args: any) => (await tools().getBrowsers.handler(args)).content[0].text;
+
+  it("folds versions into ranges and stays small by default", async () => {
+    const all = await run({});
+    expect(all.length).toBeLessThan(20_000);
+    expect(all).toContain("- WIN11: chrome beta, 159-40");
+    // Hosted text points at startSession, never a local-only tool.
+    expect(all).toContain("startSession");
+    expect(all).not.toMatch(/tb_openBrowser|createCdpSession/);
+  });
+
+  it("filters by platform family, OS code, browser alias and device", async () => {
+    const mac = await run({ platform: "mac", browserName: "edge" });
+    expect(mac).toContain("SEQUOIA: microsoftedge");
+    expect(mac).not.toContain("WIN11");
+    expect(mac).not.toContain("iPhone");
+    const win = await run({ platform: "windows", browserName: "chrome" });
+    expect(win).toContain("VISTA: chrome");
+    expect(win).not.toContain("firefox");
+    expect(await run({ platform: "ios", deviceName: "iPhone 12" })).toMatch(/iPhone 12: iOS 18\.0/);
+    expect(await run({ platform: "nope" })).toMatch(/Nothing matches/);
+  });
+
+  it("caps the detailed listing and says how to narrow it", async () => {
+    const detailed = await run({ format: "detailed" });
+    expect(detailed.length).toBeLessThan(20_000);
+    expect(detailed).toMatch(/more lines not shown\. Narrow/);
+    expect(await run({ format: "detailed", platform: "WIN11", browserName: "firefox" })).toContain(
+      "browser ID 10159"
+    );
+  });
+
+  it("collapses versions newest first", () => {
+    expect(collapseVersions(["1", "2", "3", "5", "beta", "17.0", "16.4", "16.10"])).toBe(
+      "beta, 5, 3-1, 17.0, 16.10, 16.4"
+    );
   });
 });

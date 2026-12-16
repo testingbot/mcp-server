@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { isHosted, TUNNEL_DOCS_URL } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 import { tunnelManager, TunnelManager } from "../lib/tunnel-manager.js";
@@ -25,10 +26,13 @@ export default function addTunnelTools(
   manager: TunnelManager = tunnelManager
 ) {
   const tools: Record<string, any> = {};
+  const hosted = isHosted(config);
 
   tools.getTunnelList = server.tool(
     "getTunnelList",
-    "List the account's running TestingBot tunnels with their ID, identifier, status and IP, and mark the ones this server started. Read-only. Use it to find the numeric ID for startLiveSession's `tunnelId` or deleteTunnel, or the identifier for tb_openBrowser's `tunnelIdentifier`, and to check whether a tunnel is running before testing a local URL.",
+    hosted
+      ? "List the account's running TestingBot tunnels with their ID, identifier, status and IP. Read-only. Use it to find the numeric ID for startLiveSession's `tunnelId`, or the identifier for runMaestroTest's `tunnelIdentifier`, and to check whether a tunnel is running before testing a local URL. Tunnels run on the user's own computer; this server cannot start one."
+      : "List the account's running TestingBot tunnels with their ID, identifier, status and IP, and mark the ones this server started. Read-only. Use it to find the numeric ID for startLiveSession's `tunnelId` or deleteTunnel, or the identifier for tb_openBrowser's `tunnelIdentifier`, and to check whether a tunnel is running before testing a local URL.",
     {},
     async () => {
       try {
@@ -44,7 +48,7 @@ export default function addTunnelTools(
             formattedOutput += `- **ID**: ${tunnel.id}\n`;
 
             if (tunnel.identifier) {
-              formattedOutput += `- **Identifier**: \`${tunnel.identifier}\`${manager.get(tunnel.identifier) ? " (started by this MCP server)" : ""}\n`;
+              formattedOutput += `- **Identifier**: \`${tunnel.identifier}\`${!hosted && manager.get(tunnel.identifier) ? " (started by this MCP server)" : ""}\n`;
             }
             const status = tunnel.status ?? tunnel.state;
             if (status) {
@@ -69,9 +73,10 @@ export default function addTunnelTools(
           formattedOutput += `\n**Total**: ${tunnels.length} active tunnel${tunnels.length === 1 ? "" : "s"}\n`;
         } else {
           formattedOutput += "No active tunnels found.\n\n";
-          formattedOutput +=
-            "Use `startTunnel` to start one from this MCP server, or download and run the TestingBot Tunnel yourself:\n";
-          formattedOutput += "https://testingbot.com/support/other/tunnel\n";
+          formattedOutput += hosted
+            ? "A tunnel runs on the user's own computer: ask them to download and start the TestingBot Tunnel (give it a name with --tunnel-identifier), then list the tunnels again:\n"
+            : "Use `startTunnel` to start one from this MCP server, or download and run the TestingBot Tunnel yourself:\n";
+          formattedOutput += `${TUNNEL_DOCS_URL}\n`;
         }
 
         return {
@@ -90,7 +95,9 @@ export default function addTunnelTools(
 
   tools.deleteTunnel = server.tool(
     "deleteTunnel",
-    "Shut down a running tunnel on TestingBot's side by its numeric ID, ending every session that goes through it. Use it for tunnels started outside this server (e.g. by a teammate or CI); for tunnels started with startTunnel use stopTunnel, which also stops the local process. Get `tunnelId` from getTunnelList. Returns a confirmation, or an error if the ID is unknown.",
+    hosted
+      ? "Shut down a running tunnel on TestingBot's side by its numeric ID, ending every session that goes through it. Only call it when the user asked to stop that tunnel. Get `tunnelId` from getTunnelList. Returns a confirmation, or an error if the ID is unknown."
+      : "Shut down a running tunnel on TestingBot's side by its numeric ID, ending every session that goes through it. Use it for tunnels started outside this server (e.g. by a teammate or CI); for tunnels started with startTunnel use stopTunnel, which also stops the local process. Get `tunnelId` from getTunnelList. Returns a confirmation, or an error if the ID is unknown.",
     {
       tunnelId: z.union([z.number(), z.string()]).describe("The tunnel ID to delete"),
     },

@@ -8,6 +8,9 @@ export type TestingBotConfig = {
   // Hosted mode only: API base (default https://api.testingbot.com), so a
   // staging/dev resource server can point at a local Rails.
   "api-base"?: string;
+  // Hosted mode only: tool descriptions and outputs name only the tools the
+  // hosted server offers (startSession, not tb_openBrowser or startTunnel).
+  hosted?: boolean;
 };
 
 export interface TestingBotOptions {
