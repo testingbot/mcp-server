@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mobileOs as mobileOsSchema, normalizeMobileOs } from "../lib/mobile-os.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError } from "../lib/utils.js";
 import { browserTool, isHosted } from "../lib/mode-text.js";
@@ -246,7 +247,9 @@ export default function addBrowserTools(server: any, testingBotApi: any, config:
     "getDevices",
     `List TestingBot's physical (real) mobile devices, one line each: name, platform, OS version, ID and whether it is available right now. Read-only. Use it before requesting a real device (e.g. \`realDevice: true\` in ${browserTool(config)} or runMaestroTest) to choose a device that exists and is free. Filter with \`platform\` (android or ios), \`deviceName\` and \`availableOnly\`. Emulators and simulators are listed by getBrowsers.`,
     {
-      platform: z.enum(["android", "ios"]).optional().describe("Only Android or only iOS devices."),
+      platform: mobileOsSchema()
+        .optional()
+        .describe("Only Android or only iOS devices (any case)."),
       deviceName: z
         .string()
         .optional()
@@ -272,7 +275,7 @@ export default function addBrowserTools(server: any, testingBotApi: any, config:
         const os = (d: any) => String(d.platform_name || d.platform || "");
         const shown = devices.filter(
           (d: any) =>
-            (!args.platform || os(d).toLowerCase() === args.platform) &&
+            (!args.platform || os(d).toLowerCase() === normalizeMobileOs(args.platform)) &&
             (!name ||
               String(d.name ?? "")
                 .toLowerCase()

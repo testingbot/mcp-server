@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mobileOs, normalizeMobileOs } from "../lib/mobile-os.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError, isPrivateUrl, privateUrlHint, validateUrl } from "../lib/utils.js";
 import { browserTool } from "../lib/mode-text.js";
@@ -34,7 +35,7 @@ const DesktopLiveArgsShape = {
 const MobileLiveArgsShape = {
   platformType: z.literal(PlatformType.Mobile),
   desiredURL: z.string().url().describe("The URL to open in the mobile browser"),
-  desiredOS: z.enum(["android", "ios"]).describe("Mobile platform (android or ios)"),
+  desiredOS: mobileOs().describe("Mobile platform: android or ios (any case)"),
   desiredOSVersion: z.string().describe("OS version (e.g., '13.0', '16.0')"),
   desiredDevice: z.string().describe("Device name (e.g., 'iPhone 14', 'Galaxy S23')"),
   tunnelId: z
@@ -198,7 +199,7 @@ async function resolveMobileBrowserId(testingBotApi: any, args: MobileLiveArgs):
   const sameDevice = byName(false);
   const hint = sameDevice.length
     ? `Available versions for "${args.desiredDevice}": ${[...new Set(sameDevice.map((b) => b.version))].sort(compareVersions).join(", ")}.`
-    : `Use getBrowsers with type "mobile" to see the available ${args.desiredOS === "ios" ? "iOS simulators" : "Android emulators"}.`;
+    : `Use getBrowsers with type "mobile" to see the available ${normalizeMobileOs(args.desiredOS) === "ios" ? "iOS simulators" : "Android emulators"}.`;
   throw new Error(
     `No ${args.desiredOS} emulator/simulator matches "${args.desiredDevice}" on version ${args.desiredOSVersion}. ${hint} (Live sessions on real devices are started from the TestingBot dashboard.)`
   );
@@ -413,7 +414,7 @@ export default function addLiveTools(server: any, testingBotApi: any, config: Te
     "Create a link that opens a live (manual) session on an Android emulator or iOS simulator in the user's TestingBot dashboard; the same as startLiveSession with platformType 'mobile'. Starts nothing by itself: the user opens the link and presses Start. The device must exist in getBrowsers (type 'mobile'); if no emulator matches, the error lists the available versions. Real devices are started from the dashboard. For localhost / private-network URLs pass `tunnelId` from getTunnelList.",
     {
       desiredURL: z.string().url().describe("The URL to open in the mobile browser"),
-      desiredOS: z.enum(["android", "ios"]).describe("Mobile platform (android or ios)"),
+      desiredOS: mobileOs().describe("Mobile platform: android or ios (any case)"),
       desiredOSVersion: z.string().describe("OS version (e.g., '13.0', '16.0')"),
       desiredDevice: z.string().describe("Device name (e.g., 'iPhone 14', 'Galaxy S23')"),
       tunnelId: z

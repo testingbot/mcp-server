@@ -132,7 +132,26 @@ describe("Browser Tools", () => {
       expect(result.content[0].text).toContain("iPhone 14");
       expect(result.content[0].text).toContain("Samsung Galaxy S23");
       expect(result.content[0].text).toContain("iPhone 14 · iOS 16.0 · ID device-1 · available");
-      expect(result.content[0].text).toContain("Samsung Galaxy S23 · Android 13.0 · ID device-2 · in use");
+      expect(result.content[0].text).toContain(
+        "Samsung Galaxy S23 · Android 13.0 · ID device-2 · in use"
+      );
+    });
+
+    it("accepts the platform filter in any case, as startSession spells it", async () => {
+      testingBotApiMock.getDevices.mockResolvedValue([
+        { id: "d1", name: "iPhone 14", platform: "iOS", version: "16.0", available: true },
+        { id: "d2", name: "Galaxy S23", platform: "Android", version: "13.0", available: true },
+      ]);
+      const tools = addBrowserTools(serverMock, testingBotApiMock, configMock);
+      const { z } = await import("zod");
+      const schema = z.object(tools.getDevices.schema);
+      for (const platform of ["iOS", "ios", "IOS"]) {
+        expect(schema.safeParse({ platform }).success).toBe(true);
+        const text = (await tools.getDevices.handler({ platform })).content[0].text;
+        expect(text).toContain("iPhone 14");
+        expect(text).not.toContain("Galaxy S23");
+      }
+      expect(schema.safeParse({ platform: "windows" }).success).toBe(false);
     });
 
     it("should handle errors gracefully", async () => {
@@ -177,7 +196,9 @@ describe("browser catalog size and filters", () => {
   }
   const tools = () =>
     addBrowserTools(
-      { tool: (name: string, desc: string, schema: any, handler: any) => ({ name, desc, handler }) },
+      {
+        tool: (name: string, desc: string, schema: any, handler: any) => ({ name, desc, handler }),
+      },
       { getBrowsers: async () => catalog },
       { "testingbot-key": "", "testingbot-secret": "", hosted: true }
     );
