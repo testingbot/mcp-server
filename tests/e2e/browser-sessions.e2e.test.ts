@@ -92,6 +92,46 @@ describe.skipIf(!haveChrome)("desktop browser (WebDriver)", () => {
     expect(h.hub.openBrowserSessions()).not.toContain(h.hub.created.at(-1)!.id);
   });
 
+  it("records the outcome passed to stopSession on the TestingBot test, so it is not Unknown", async () => {
+    const { call } = await h.connect(h.token("5002"));
+    const outcomes = () =>
+      h.api.calls.filter((c) => c.method === "PUT" && c.path.startsWith("/v1/tests/"));
+    const before = outcomes().length;
+
+    const ok = handleOf(
+      await call("startSession", { platform: "WIN11", url: `${h.site.url}/login` })
+    );
+    const okHub = h.hub.created.at(-1)!.id;
+    const stopOk = textOf(
+      await call("stopSession", {
+        sessionId: ok,
+        passed: true,
+        reason: "Welcome message shown after sign-in",
+      })
+    );
+    expect(stopOk).toMatch(/Session stopped and marked passed\./);
+    const put = outcomes().at(-1)!;
+    expect(put.path).toBe(`/v1/tests/${encodeURIComponent(okHub)}`);
+    const form = new URLSearchParams(put.body);
+    expect(form.get("test[success]")).toBe("1");
+    expect(form.get("test[status_message]")).toBe("Welcome message shown after sign-in");
+
+    const bad = handleOf(
+      await call("startSession", { platform: "WIN11", url: `${h.site.url}/login` })
+    );
+    expect(textOf(await call("stopSession", { sessionId: bad, passed: false }))).toMatch(
+      /marked failed/
+    );
+    expect(new URLSearchParams(outcomes().at(-1)!.body).get("test[success]")).toBe("0");
+
+    // Without `passed` nothing is written; a wrong type is refused before stopping.
+    const plain = handleOf(await call("startSession", { platform: "WIN11" }));
+    const refused = await call("stopSession", { sessionId: plain, passed: "yes" });
+    expect(refused.isError).toBe(true);
+    expect(textOf(await call("stopSession", { sessionId: plain }))).toMatch(/^Session stopped\./);
+    expect(outcomes().length).toBe(before + 2);
+  });
+
   it("taps by x/y in screenshot pixels and hits the element at that spot", async () => {
     const { call } = await h.connect(h.token("5002"));
     const sid = handleOf(

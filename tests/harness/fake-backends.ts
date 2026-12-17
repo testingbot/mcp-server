@@ -130,10 +130,15 @@ export const FAKE_DEVICES = [
 ];
 
 export async function startFakeApi() {
-  const calls: { method: string; path: string; auth?: string }[] = [];
+  const calls: { method: string; path: string; auth?: string; body?: string }[] = [];
   const server = http.createServer(async (req, res) => {
-    await readBody(req);
-    calls.push({ method: req.method ?? "", path: req.url ?? "", auth: req.headers.authorization });
+    const body = await readBody(req);
+    calls.push({
+      method: req.method ?? "",
+      path: req.url ?? "",
+      auth: req.headers.authorization,
+      body,
+    });
     res.setHeader("Content-Type", "application/json");
     if (!req.headers.authorization?.startsWith("Bearer ")) {
       res.writeHead(401).end('{"error":"Not authorized"}');
@@ -150,6 +155,10 @@ export async function startFakeApi() {
     }
     // A test's details: the dashboard id the live-view links use.
     const test = /^\/v1\/tests\/([^/?]+)/.exec(req.url ?? "");
+    if (test && req.method === "PUT") {
+      res.end(JSON.stringify({ success: true }));
+      return;
+    }
     if (test && req.method === "GET") {
       res.end(
         JSON.stringify({ id: 4242, session_id: decodeURIComponent(test[1]), state: "RUNNING" })

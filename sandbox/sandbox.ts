@@ -41,7 +41,12 @@ const SECRET_KEYS = /pass|secret|token|key|otp|pin/i;
 function redactArgs(args: Record<string, unknown>) {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args ?? {}))
-    out[k] = SECRET_KEYS.test(k) ? "•••" : typeof v === "string" && v.length > 120 ? v.slice(0, 117) + "…" : v;
+    out[k] =
+      SECRET_KEYS.test(k) && typeof v !== "boolean"
+        ? "•••"
+        : typeof v === "string" && v.length > 120
+          ? v.slice(0, 117) + "…"
+          : v;
   return JSON.stringify(out);
 }
 
@@ -55,9 +60,15 @@ function describeAuthz(e: AuthzEvent): { title: string; detail?: string; error?:
         detail: `redirect_uris: ${e.client.redirect_uris.join(", ")}`,
       };
     case "register_refused":
-      return { title: `Registration refused: ${e.error}`, detail: `${e.description}\n${JSON.stringify(e.metadata)}`, error: true };
+      return {
+        title: `Registration refused: ${e.error}`,
+        detail: `${e.description}\n${JSON.stringify(e.metadata)}`,
+        error: true,
+      };
     case "cimd":
-      return { title: `Client identified by a metadata document (CIMD): ${e.client.client_name ?? e.client.client_id}` };
+      return {
+        title: `Client identified by a metadata document (CIMD): ${e.client.client_name ?? e.client.client_id}`,
+      };
     case "authorize":
       return {
         title: `Sign-in page opened for ${e.client.client_name ?? e.client.client_id}`,
@@ -105,7 +116,10 @@ export async function startSandbox(opts: SandboxOptions = {}) {
   let devHubBasicAuth: string | undefined;
   if (opts.real) {
     const key = readKey();
-    if (!key) throw new Error("--real needs your TestingBot key: ~/.testingbot (key:secret) or TESTINGBOT_KEY/TESTINGBOT_SECRET");
+    if (!key)
+      throw new Error(
+        "--real needs your TestingBot key: ~/.testingbot (key:secret) or TESTINGBOT_KEY/TESTINGBOT_SECRET"
+      );
     devHubBasicAuth = key;
   } else {
     const bin = opts.browsers === false ? null : findChromedriver();
@@ -147,7 +161,8 @@ export async function startSandbox(opts: SandboxOptions = {}) {
         : undefined,
       onEvent: (e) => {
         const d = describeAuthz(e);
-        if (d) inspector.push({ kind: d.error ? "error" : "oauth", title: d.title, detail: d.detail });
+        if (d)
+          inspector.push({ kind: d.error ? "error" : "oauth", title: d.title, detail: d.detail });
       },
     });
     issuer = authz.issuer;

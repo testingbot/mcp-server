@@ -1047,6 +1047,25 @@ export function addSessionTools(
 
   // The recording's link: a feature's (e.g. by the dashboard's test id), else
   // the test page by hub session id once the session is over.
+  // Sets the test's pass/fail on TestingBot, so sessions driven by an AI
+  // client don't all show as "Unknown". Returns the clause for stopSession's
+  // reply; a failure to set it never fails stopSession.
+  async function recordOutcome(e: Entry, passed: unknown, reason: unknown): Promise<string> {
+    if (typeof passed !== "boolean") return "";
+    const verdict = passed ? "passed" : "failed";
+    if (!e.hubSessionId || !api?.updateTest)
+      return ` (could not mark it ${verdict}: no test to update)`;
+    const data: Record<string, string> = { "test[success]": passed ? "1" : "0" };
+    if (typeof reason === "string" && reason.trim())
+      data["test[status_message]"] = reason.trim().slice(0, 255);
+    try {
+      await api.updateTest(data, e.hubSessionId);
+      return ` and marked ${verdict}`;
+    } catch (err) {
+      return ` (could not mark it ${verdict}: ${err instanceof Error ? err.message : String(err)})`;
+    }
+  }
+
   async function recordingUrl(e: Entry, fallback: boolean): Promise<string | undefined> {
     for (const f of sessionFeatures()) {
       const url = await f.recordingUrl?.(e, context).catch(() => undefined);
@@ -1560,8 +1579,24 @@ export function addSessionTools(
   tools.stopSession = {
     name: "stopSession",
     description:
-      "End a session started with startSession. Returns the link to its test page with the video and logs.",
-    schema: { sessionId: handleArg },
+      "End a session started with startSession. Returns the link to its test page with the video and logs. " +
+      "If the session checked something (a sign-in works, a page shows the right text, an app computes the right answer), pass `passed` with the outcome and a one-line `reason`: the test then shows as passed or failed on TestingBot instead of Unknown. Leave `passed` out only when the session just explored.",
+    schema: {
+      sessionId: handleArg,
+      passed: z
+        .boolean()
+        .optional()
+        .describe(
+          "The outcome of what you checked: true if it worked as expected, false if not. Shown as passed or failed on the test page."
+        ),
+      reason: z
+        .string()
+        .max(255)
+        .optional()
+        .describe(
+          "One line on why it passed or failed, shown on the test page. Only with `passed`."
+        ),
+    },
     handler: async (args: any) => {
       const p = need();
       const e = await registry.get(args.sessionId, p.sub, p.auth);
@@ -1578,8 +1613,13 @@ export function addSessionTools(
       }
       e.state = "stopped";
       await registry.save(e);
+      const outcome = await recordOutcome(e, args.passed, args.reason);
       const recording = await recordingUrl(e, true);
-      return text(recording ? `Session stopped. Video and logs: ${recording}` : "Session stopped.");
+      return text(
+        [`Session stopped${outcome}.`, recording ? `Video and logs: ${recording}` : ""]
+          .filter(Boolean)
+          .join(" ")
+      );
     },
   };
 
