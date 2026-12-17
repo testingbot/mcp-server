@@ -126,7 +126,11 @@ describe("handOffToUser", () => {
     expect(t).toMatch(/1\. Open https:\/\/testingbot\.com\/members\/tests\/777/);
     expect(t).toMatch(/Transfer to Live Session/);
     expect(t).toMatch(/3\. Sign in to the site\. Use the shared QA account\./);
-    expect(t).toMatch(/Do not click "Stop test", "Breakpoint\/Pause"/);
+    expect(t).toMatch(/Do not click "Stop test" or "Breakpoint\/Pause"/);
+    // Live stop only detaches (web ManualSession#transferred_automation?), and
+    // the hub holds the session while the live view is open (hub liveHold).
+    expect(t).toMatch(/Live session's stop button: it only closes the live view/);
+    expect(t).toMatch(/keeps the session open while that live view is open, for up to 30 minutes/);
     expect(t).not.toContain("hub-secret-1");
 
     // Actions wait; looking does not.

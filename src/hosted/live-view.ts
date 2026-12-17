@@ -120,8 +120,8 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
             `1. ${where} (signed in to TestingBot). It shows this session live.`,
             '2. Click "Transfer to Live Session" to use the browser or device with your own mouse and keyboard.',
             `3. ${step}`,
-            '4. When you are done, close that tab and say so here. Do not click "Stop test", "Breakpoint/Pause" or the Live session\'s stop button: each of them ends or freezes the session.',
-            `TestingBot ends a session after about ${idleMin} minutes without commands from you, so the user should finish within that.`,
+            '4. When you are done, close that tab (or click the Live session\'s stop button: it only closes the live view) and say so here. Do not click "Stop test" or "Breakpoint/Pause" on the test page: the first ends the session, the second freezes it.',
+            `TestingBot keeps the session open while that live view is open, for up to 30 minutes. Once it is closed, the session ends after about ${idleMin} minutes without commands from you.`,
             "When they say they are done, call handOffToUser with action 'resume'.",
           ].join("\n")
         );
