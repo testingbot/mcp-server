@@ -33,7 +33,7 @@ This page records what each MCP client expects from us, and where each test chec
 | Cursor | DCR | `http://localhost:8787/callback`; web `https://www.cursor.com/agents/mcp/oauth/callback`. Old builds used `cursor://…`, which we refuse (custom schemes can be claimed by any app). | `scopes_supported` |
 | Perplexity | DCR | `https://www.perplexity.ai/rest/connections/oauth_callback` | |
 | Mistral Le Chat | DCR | `https://callback.mistral.ai/v1/integrations_auth/oauth2_callback` (third-party source) | |
-| Antigravity CLI (Google) | No sign-in when headless: `agy -p` reports Unauthorized (we observed this) | | |
+| Antigravity CLI (Google) | No MCP OAuth at all (1.5.30): headless and interactive both report `tools/call: Unauthorized` and never open a sign-in. Antigravity users need the local (stdio) server with an API key. | | |
 
 Limits on tool names and schemas that the tests enforce:
 
@@ -47,7 +47,25 @@ Limits on tool names and schemas that the tests enforce:
 1. **Read-only tokens for most clients (fixed).** The 401 challenge asked for `scope="mcp:read"`. Clients use that scope first (the spec says to, and the SDK, Claude, Codex and VS Code do), so they got read-only tokens and a second consent page at the first start, tap or type. The challenge now asks for `mcp:read mcp:write`. The web app still narrows a Viewer to read-only, and a Viewer calling a write tool now gets a clear tool error instead of a 403 that loops through consent.
 2. **Clients that never sign in mid-session.** Antigravity sees our tools (`tools/list` needs no token), then fails the first call with "Unauthorized". It doesn't sign in when the connection needs a token either. `--auth-on-connect` (option `publicDiscovery: false`) is there to test which mode a client handles.
 3. **`server/discover`.** Antigravity tries this newer method first and gets a 400, then falls back to `initialize`, which works.
-4. **ChatGPT `private_key_jwt`.** Rails ignores a `client_assertion` that comes with a `client_id` (tested). If ChatGPT ever sends an assertion *without* `client_id`, Rails answers `invalid_client`. Unverified until a real ChatGPT connection.
+4. **ChatGPT `private_key_jwt`.** Rails ignores a `client_assertion` that comes with a `client_id` (tested). The real ChatGPT connection on 2026-12-17 (below) exchanged its token fine, so this doesn't happen in practice.
+
+## Production check (2026-12-17, https://mcp.testingbot.com/mcp)
+
+Each client signed in with real OAuth against testingbot.com, then did the same task: start Chrome on Windows 11 at `https://the-internet.herokuapp.com/dropdown`, select "Option 2", read the selection back, stop the session. Results were checked on the test pages, not only in the model's answer.
+
+| Client | How it signed in | Tool calls | Result |
+|---|---|---|---|
+| ChatGPT (Plus, Plugins → Add → Add custom MCP server) | CIMD `chatgpt.com/oauth/client.json`; it discovered all of this itself and asked for `mcp:read mcp:write offline_access` | startSession, getPageSnapshot, selectOption, getPageSnapshot, stopSession | PASS (56 s) |
+| Codex CLI | CIMD, loopback `127.0.0.1` | startSession, getPageSnapshot, selectOption, getPageSnapshot, stopSession | PASS |
+| Claude Code | CIMD, loopback `localhost`, `prompt=consent`, via `/mcp` → Authenticate | startSession, selectOption, executeScript, stopSession | PASS |
+| Antigravity CLI 1.5.30 | Never starts a sign-in (see the table above) | | Not supported |
+| Gemini CLI 0.58 | Not run: the free tier refuses this account, and Vertex AI needs `aiplatform.endpoints.predict` on the GCP project. In an `expect` session its terminal UI stalls after the splash screen. | | Not run |
+
+Notes:
+- **Custom MCP servers on ChatGPT** need no Business workspace (Plus, December 2026).
+- **Claude Code before sign-in:** it lists all 55 tools as connected, because tool listing is public. The first write tool then fails with "needs you to sign in again (run /mcp to re-authenticate)", and `/mcp` → tbprod shows "Auth: not signed in" with an Authenticate option. Headless (`claude -p`) passes that message on to the user, which is clear enough.
+- **Connected apps:** all three clients appear under Settings → Security & credentials → Connected apps, named from their metadata documents, and Revoke works.
+- **claude.ai web connector:** not checked here, because browser automation may not open claude.ai's settings. It uses the same CIMD flow as Claude Code (`claude.ai/oauth/mcp-oauth-client-metadata`, covered in the e2e tests).
 
 ## Sources
 
