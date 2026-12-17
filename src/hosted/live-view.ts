@@ -6,7 +6,7 @@ import {
   type SessionContext,
   type SessionToolDef,
 } from "./session-extensions.js";
-import { HOSTED_TOOLS, registerHostedTools } from "./tool-policy.js";
+import { hostedToolPolicy, registerHostedTools } from "./tool-policy.js";
 
 // Watching a session, handing it to the signed-in person, and its recording.
 //
@@ -53,7 +53,7 @@ async function liveUrl(e: Entry, ctx: SessionContext) {
 // Tools that change the device wait while the user has control; looking does not.
 const ALWAYS_ALLOWED = new Set(["handOffToUser", "stopSession", "startSession"]);
 function acts(tool: string) {
-  return !ALWAYS_ALLOWED.has(tool) && HOSTED_TOOLS[tool]?.scope === "mcp:write";
+  return !ALWAYS_ALLOWED.has(tool) && hostedToolPolicy(tool)?.scope === "mcp:write";
 }
 
 const HANDOFF_STEP: Record<string, string> = {

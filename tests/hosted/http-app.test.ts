@@ -225,7 +225,20 @@ describe("hosted MCP HTTP app", () => {
     expect(Object.keys(hostedToolPolicies({}))).not.toContain("deleteTest");
     const p = hostedToolPolicies({ MCP_HOSTED_DESTRUCTIVE_TOOLS: "1" });
     expect(p.deleteTest.destructive).toBe(true);
-    expect(Object.values(HOSTED_TOOLS).every((t) => !t.destructive)).toBe(true);
+    // Only the delete* tools are held back; the other destructive ones
+    // (stopping, cancelling, overwriting) are offered with destructiveHint.
+    expect(
+      Object.keys(HOSTED_TOOLS)
+        .filter((n) => HOSTED_TOOLS[n].destructive)
+        .sort()
+    ).toEqual(["cancelMaestroRun", "stopSession", "stopTest", "updateTest", "uploadMaestroFlows"]);
+  });
+
+  it("offers executeScript only behind MCP_HOSTED_EXECUTE_SCRIPT=1", () => {
+    expect(Object.keys(hostedToolPolicies({}))).not.toContain("executeScript");
+    const p = hostedToolPolicies({ MCP_HOSTED_EXECUTE_SCRIPT: "1" });
+    expect(p.executeScript).toMatchObject({ scope: "mcp:write", openWorld: true });
+    expect(p.deleteTest).toBeUndefined();
   });
 });
 

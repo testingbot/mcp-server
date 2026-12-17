@@ -3,7 +3,7 @@
 import http from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startHarness, textOf, type Harness } from "../harness/harness.js";
-import { hostedToolPolicies } from "../../src/hosted/tool-policy.js";
+import { hostedToolPolicy } from "../../src/hosted/tool-policy.js";
 
 let h: Harness;
 beforeAll(async () => {
@@ -250,17 +250,21 @@ describe("tool catalogue", () => {
   it("lists every tool with a policy, annotations and an input schema", async () => {
     const { client } = await h.connect(h.token("701"));
     const { tools } = await client.listTools();
-    const policies = hostedToolPolicies();
     expect(tools.length).toBeGreaterThan(30);
     for (const t of tools) {
-      expect(policies[t.name], `${t.name} has no hosted policy`).toBeDefined();
+      const policy = hostedToolPolicy(t.name);
+      expect(policy, `${t.name} has no hosted policy`).toBeDefined();
       expect(t.annotations, `${t.name} annotations`).toBeDefined();
       expect(t.inputSchema.type).toBe("object");
-      const write = policies[t.name].scope === "mcp:write";
+      const write = policy!.scope === "mcp:write";
       expect(t.annotations!.readOnlyHint, `${t.name} readOnlyHint`).toBe(!write);
     }
     for (const name of ["startSession", "getSessionScreenshot", "tap", "typeText", "stopSession"]) {
       expect(tools.map((t) => t.name)).toContain(name);
+    }
+    // Stopping, cancelling and overwriting are destructive (OpenAI's definition).
+    for (const name of ["stopSession", "stopTest", "cancelMaestroRun", "updateTest"]) {
+      expect(tools.find((t) => t.name === name)?.annotations?.destructiveHint, name).toBe(true);
     }
   });
 

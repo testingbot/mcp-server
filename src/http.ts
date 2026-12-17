@@ -15,6 +15,7 @@ import { Introspector } from "./hosted/introspection.js";
 //   OAUTH_INTROSPECT_SECRET shared secret (oauth.introspect_secret in Rails)
 //   MCP_ALLOWED_HOSTS      comma list, default: the host of MCP_PUBLIC_URL
 //   MCP_HOSTED_DESTRUCTIVE_TOOLS=1  also offer the delete* tools
+//   MCP_HOSTED_EXECUTE_SCRIPT=1     also offer executeScript (left out of the directory listings)
 //   TB_HUB_URL             WebDriver hub for startSession (default https://hub.testingbot.com/wd/hub)
 //   MCP_DEV_HUB_BASIC_AUTH key:secret for the hub, local development only (localhost resource URL)
 //   MCP_ALLOWED_ORIGINS    extra browser origins allowed on /mcp (chatgpt.com, claude.ai and claude.com always are)
