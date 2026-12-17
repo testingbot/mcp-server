@@ -118,16 +118,14 @@ To set up (needs Jochen's OK, because it creates a production account):
 | Every tool has `title`, and explicit boolean `readOnlyHint`, `destructiveHint` and `openWorldHint` | S2 §6.3, A1 | Done: `annotationsFor()` in `src/hosted/tool-policy.ts` sets all of them for every tool. |
 | No API keys or static bearer tokens | S1 | Done. Hosted mode is OAuth only. |
 | No upsell or upgrade links in tool output | S2 | Done. A grep of `src/` on 2026-12-17 found none. |
-| Separate read and write tools; no catch-all request tool | S2, A2 | Done. See the `executeScript` decision below. |
+| Separate read and write tools; no catch-all request tool | S2, A2 | Done. `executeScript` is opt-in (`MCP_HOSTED_EXECUTE_SCRIPT=1`, #58), so the listed version has no run-arbitrary-code tool. |
 | Descriptions state purpose, limits and side effects; no instructions aimed at the model's behaviour | S2 §6.1, A2 | Needs a read-through. Some descriptions say things like "Always call stopSession", which is guidance about the tool's own use, not about Claude's behaviour; confirm reviewers accept that. |
 | Return only data the request needs | S2 | Mostly done. Session IDs are returned because later calls need them. |
 
 ## Decisions for Jochen
 
-1. **Should `stopTest` and `stopSession` be marked destructive?** OpenAI: "destructiveHint=true for cancelling", and being able to undo it doesn't justify false. Today both are write and non-destructive. Marking them destructive makes ChatGPT ask for confirmation before every stop. That is safe but adds friction at the end of every session. `cancelMaestroRun` has the same question.
-2. **`executeScript` (run JavaScript in the page).** Both directories reject generic executors. It runs only inside a browser session the user started, but a reviewer may still read it as one. The options are:
-   - keep it, with a description that limits it to reading or adjusting the page under test;
-   - leave it out of the listed version.
+1. **Destructive hints on stop, cancel and overwrite tools: settled in #58.** OpenAI's definition counts "deletion, overwriting, cancellation" even when reversible. So `stopSession`, `stopTest`, `cancelMaestroRun`, `updateTest` and `uploadMaestroFlows` are now `destructiveHint: true`. ChatGPT will ask before each stop; that's the accepted cost.
+2. **`executeScript`: settled in #58, left out of the listed version.** Neither directory bans it by name. OpenAI's "generic executor" rule is about dispatching to operations not exposed as tools, and Claude's catch-all rule is about mixing read and write HTTP methods. It still reads as arbitrary code, and a page under test could steer it. It's now offered only with `MCP_HOSTED_EXECUTE_SCRIPT=1`. Before adding it back after listing, check whether either directory requires a new review for a tool change.
 3. **Making the docs page public.** `/support/ai/mcp/remote` is still early access and noindex. Claude requires public documentation on the publish date.
 4. **The OAuth allowlist.** If production still limits who can connect, it has to open before listing, or reviewers and users can't connect.
 
