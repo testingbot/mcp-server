@@ -1010,7 +1010,7 @@ VS Code, Cursor, Perplexity, Mistral) and its tests: [tests/clients/README.md](t
   answer `403 insufficient_scope`.
 - Protected resource metadata: `/.well-known/oauth-protected-resource[/mcp]`. Health: `/healthz`.
 - Only API-backed tools are offered (see `src/hosted/tool-policy.ts`); local-file, tunnel
-  and CDP tools stay stdio-only. Delete tools need `MCP_HOSTED_DESTRUCTIVE_TOOLS=1`. Tool
+  and CDP tools stay stdio-only. Delete tools need `MCP_HOSTED_DESTRUCTIVE_TOOLS=1`. `executeScript` needs `MCP_HOSTED_EXECUTE_SCRIPT=1`. Tool
   calls are capped at 60 s and a cost-weighted 120 calls/min per grant, plus 600 requests/min
   per IP before authentication.
 - Interactive device sessions (`startSession`, `tap`, `typeText`, `getSessionElements`, …,

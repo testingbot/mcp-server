@@ -58,14 +58,18 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   getAppAutomateRunStatus: read("Espresso/XCUITest run status"),
   getAppAutomateRunResults: read("Espresso/XCUITest run results"),
 
-  updateTest: write("Update a test", { idempotent: true }),
-  stopTest: write("Stop a test", { idempotent: true }),
+  // destructiveHint follows OpenAI's definition: deleting, overwriting and
+  // cancelling count, even when the effect can be undone.
+  // updateTest overwrites a test's name and pass/fail status.
+  updateTest: write("Update a test", { destructive: true, idempotent: true }),
+  stopTest: write("Stop a test", { destructive: true, idempotent: true }),
   takeScreenshot: write("Take screenshots"),
   uploadRemoteFile: write("Store an app from a URL", { openWorld: true }),
   runMaestroTest: write("Run Maestro flows"),
-  cancelMaestroRun: write("Cancel a Maestro run", { idempotent: true }),
+  cancelMaestroRun: write("Cancel a Maestro run", { destructive: true, idempotent: true }),
   retryMaestroRun: write("Retry a Maestro run"),
-  uploadMaestroFlows: write("Upload Maestro flows (inline)"),
+  // Replaces the project's previously uploaded flows.
+  uploadMaestroFlows: write("Upload Maestro flows (inline)", { destructive: true }),
   runAppAutomateTest: write("Run Espresso/XCUITest"),
 
   // Interactive WebDriver/Appium sessions (session-tools.ts). Looking at a
@@ -80,8 +84,15 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   swipe: write("Swipe or scroll", { openWorld: true }),
   pressButton: write("Press a button", { openWorld: true }),
   openUrl: write("Open a URL", { openWorld: true }),
+  // Ends the session; with passed set it also records the result.
+  stopSession: write("Stop a session", { destructive: true, idempotent: true }),
+};
+
+// Running arbitrary JavaScript in the page is off by default, so the version
+// reviewed for the ChatGPT and Claude directories doesn't offer it.
+// MCP_HOSTED_EXECUTE_SCRIPT=1 adds it.
+export const HOSTED_SCRIPT_TOOLS: Record<string, HostedToolPolicy> = {
   executeScript: write("Run JavaScript in the page", { openWorld: true, cost: 2 }),
-  stopSession: write("Stop a session", { idempotent: true }),
 };
 
 // Deleting tests, builds, stored files and tunnels is held back in early
@@ -97,18 +108,26 @@ export const HOSTED_DESTRUCTIVE_TOOLS: Record<string, HostedToolPolicy> = {
 // policies when they are loaded.
 export function registerHostedTools(policies: Record<string, HostedToolPolicy>) {
   for (const [name, policy] of Object.entries(policies)) {
-    if (HOSTED_TOOLS[name] || HOSTED_DESTRUCTIVE_TOOLS[name])
+    if (HOSTED_TOOLS[name] || HOSTED_DESTRUCTIVE_TOOLS[name] || HOSTED_SCRIPT_TOOLS[name])
       throw new Error(`Tool policy for ${name} exists already`);
     HOSTED_TOOLS[name] = policy;
   }
 }
 
+// A tool's policy whether or not its flag is on, for checks that must also
+// cover the opt-in tools (the live-view pause).
+export function hostedToolPolicy(name: string): HostedToolPolicy | undefined {
+  return HOSTED_TOOLS[name] ?? HOSTED_DESTRUCTIVE_TOOLS[name] ?? HOSTED_SCRIPT_TOOLS[name];
+}
+
 export function hostedToolPolicies(
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, HostedToolPolicy> {
-  return env.MCP_HOSTED_DESTRUCTIVE_TOOLS === "1"
-    ? { ...HOSTED_TOOLS, ...HOSTED_DESTRUCTIVE_TOOLS }
-    : { ...HOSTED_TOOLS };
+  return {
+    ...HOSTED_TOOLS,
+    ...(env.MCP_HOSTED_DESTRUCTIVE_TOOLS === "1" ? HOSTED_DESTRUCTIVE_TOOLS : {}),
+    ...(env.MCP_HOSTED_EXECUTE_SCRIPT === "1" ? HOSTED_SCRIPT_TOOLS : {}),
+  };
 }
 
 export function annotationsFor(policy: HostedToolPolicy) {

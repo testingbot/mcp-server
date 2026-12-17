@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { SessionRegistry, addSessionTools } from "../../src/hosted/session-tools.js";
-import { HOSTED_TOOLS } from "../../src/hosted/tool-policy.js";
+import { hostedToolPolicy } from "../../src/hosted/tool-policy.js";
 
 async function setup(lookup: (sid: string) => Promise<any> = async () => 777) {
   const shot = (
@@ -150,7 +150,7 @@ describe("handOffToUser", () => {
     // (their policy is mcp:write), sends nothing to the hub meanwhile.
     const acting = Object.keys(s.tools).filter(
       (n) =>
-        HOSTED_TOOLS[n]?.scope === "mcp:write" &&
+        hostedToolPolicy(n)?.scope === "mcp:write" &&
         !["startSession", "stopSession", "handOffToUser"].includes(n)
     );
     expect(acting).toEqual(expect.arrayContaining(["tap", "pressButton", "executeScript"]));

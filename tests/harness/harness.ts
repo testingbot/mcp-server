@@ -8,6 +8,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHostedApp } from "../../src/hosted/http-app.js";
+import { hostedToolPolicies } from "../../src/hosted/tool-policy.js";
+
+// The e2e suites read pages with executeScript, which production offers only
+// with MCP_HOSTED_EXECUTE_SCRIPT=1.
+const harnessPolicies = () =>
+  hostedToolPolicies({ ...process.env, MCP_HOSTED_EXECUTE_SCRIPT: "1" });
 import { Introspector } from "../../src/hosted/introspection.js";
 import { RateLimiter } from "../../src/hosted/rate-limit.js";
 import { TokenExchanger } from "../../src/hosted/token-exchange.js";
@@ -89,6 +95,7 @@ export async function startHarness(opts: HarnessOptions = {}) {
     apiBase: api.url,
     introspector,
     allowedHosts: ["localhost", "127.0.0.1"],
+    policies: harnessPolicies(),
     sessionRegistry: registry,
     rateLimiter: opts.rateLimit
       ? new RateLimiter(opts.rateLimit.capacity, opts.rateLimit.perMs)
@@ -157,6 +164,7 @@ export async function startHarness(opts: HarnessOptions = {}) {
         apiBase: api.url,
         introspector: introspectorFor(),
         allowedHosts: ["localhost", "127.0.0.1"],
+        policies: harnessPolicies(),
         sessionRegistry: reg,
       })
     );
