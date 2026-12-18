@@ -85,6 +85,22 @@ Notes:
 - **Claude Code grants from the day before were no longer accepted.** `/mcp` showed tbprod as connected with 54 tools (listing is public), and the first tool call asked for sign-in again. Authenticate from the tbprod entry fixed it.
 - Both grants were revoked after the run.
 
+### Real devices, web and app (2026-12-18)
+
+The same two clients each ran four tasks on real devices: the Heroku login in the phone browser, and the sample app (`sample.apk` / `sample.ipa`) with 10 + 5 = 15, on Android and on iPhone. The prompts named no device and no tool. All 8 tests show `success=1` with a reason written by the client, and every `session_start` event shows `start_real=true` and `start_ok=true`.
+
+| Task | Codex CLI | Claude Code |
+|---|---|---|
+| Android web | 56726910, Galaxy S24 / Android 14, Chrome | 56726943, Galaxy S23 / Android 13, Chrome |
+| iPhone web | 56726979, iPhone 14 / iOS 17.6, Safari | 56726901, iPhone 16 / iOS 26.5, Safari |
+| Android app | 56727012, Galaxy S24 / Android 14 | 56726919, Pixel 9 / Android 16 |
+| iPhone app | 56726952, iPhone 13 / iOS 18.5 | 56726973, iPhone 16 / iOS 26.5 |
+
+- Both clients called `getDevices` first to pick a free device. For the apps, Codex used `uploadRemoteFile` and Claude Code had the server fetch the URL into storage. Either way, startSession got a `tb://` id.
+- Time from start to ready: 10.8–28 s.
+- 78 tool calls in total, none failed.
+- **Real Android Chrome: the first Login `tap` after `typeText` did nothing** for both clients. The tool said "Tapped", but the form was not sent. Codex retried the same tap after `waitFor`. Claude Code tapped by coordinates. Both then passed. iOS Safari was not affected. Most likely the first click lands while the soft keyboard is closing and the layout is moving.
+
 ## Sources
 
 - **Claude:**
