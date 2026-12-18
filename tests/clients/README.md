@@ -67,6 +67,24 @@ Notes:
 - **Connected apps:** all three clients appear under Settings → Security & credentials → Connected apps, named from their metadata documents, and Revoke works.
 - **claude.ai web connector:** not checked here, because browser automation may not open claude.ai's settings. It uses the same CIMD flow as Claude Code (`claude.ai/oauth/mcp-oauth-client-metadata`, covered in the e2e tests).
 
+## Production check after v1.5.0 (2026-12-18)
+
+Re-run after v1.5.0 went live on web01 and the consent-page CSRF fix (web#1314) was deployed. Before that fix, Allow failed on production with "Invalid authenticity token", because the page's `no-referrer` policy made the browser send `Origin: null`.
+
+Task: start Chrome on Windows, open `https://the-internet.herokuapp.com/login`, sign in as `tomsmith`, check for "You logged into a secure area!", stop the session. The prompt does not mention pass/fail. Results were checked in the test records and `mcp_usage_events`, not only in the model's answer.
+
+| Client | Tool calls (from `mcp_usage_events`) | Test | Result |
+|---|---|---|---|
+| Codex CLI | startSession, getPageSnapshot, typeText ×2, tap, getPageText, stopSession | 56725719 "Heroku login success check" | PASS, marked passed with its own reason |
+| Claude Code | startSession, typeText ×2, waitFor, stopSession | 56725917 "Login check - the-internet" | PASS, marked passed with its own reason |
+
+Notes:
+- **stopSession passed/reason (#56):** both clients set the result without being asked, so neither test shows "Unknown".
+- **executeScript hidden on hosted:** Claude Code used it on 2026-12-17. Here it was not offered, and the client did the task with typeText and waitFor.
+- **Codex `--no-browser` sign-in waits about 5 minutes** for the callback, then exits. An Allow clicked after that ends on "connection refused" at `127.0.0.1:<port>/callback`, and that code can't be reused. Start a new `codex mcp login`.
+- **Claude Code grants from the day before were no longer accepted.** `/mcp` showed tbprod as connected with 54 tools (listing is public), and the first tool call asked for sign-in again. Authenticate from the tbprod entry fixed it.
+- Both grants were revoked after the run.
+
 ## Sources
 
 - **Claude:**
