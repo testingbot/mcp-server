@@ -272,6 +272,46 @@ describe("acting on a session", () => {
     expect(hub.calls.some((c) => c.path === "/session/hub-123/element/el-1/click")).toBe(true);
   });
 
+  it("closes the Android keyboard before clicking a web element", async () => {
+    const { hub, tools, sessionId } = await readySession();
+    await tools.getSessionElements.handler({ sessionId });
+    hub.calls.length = 0;
+    await tools.tap.handler({ sessionId, elementId: "e1", screenshot: false });
+    const paths = hub.calls.map((c) => c.path);
+    const blur = hub.calls.findIndex(
+      (c) => c.path.endsWith("/execute/sync") && String(c.body.script).includes("blur()")
+    );
+    const click = paths.indexOf("/session/hub-123/element/el-1/click");
+    expect(blur).toBeGreaterThanOrEqual(0);
+    expect(blur).toBeLessThan(click);
+    expect(hub.calls[blur].body.args[0]).toMatchObject({
+      "element-6066-11e4-a52e-4f735466cecf": "el-1",
+    });
+  });
+
+  it("does not blur before clicking in a native app", async () => {
+    const hub = fakeHub({ shot: await png(1080, 2340) });
+    const reg = new SessionRegistry({
+      hubUrl: "https://hub.test/wd/hub",
+      fetchImpl: hub.fetchImpl,
+    });
+    const tools = addSessionTools(reg, alice);
+    const r = await tools.startSession.handler({
+      platform: "Android",
+      deviceName: "Pixel 9",
+      app: "tb://abc",
+    });
+    const sessionId = JSON.parse(textOf(r).split(" Screenshot")[0]).sessionId;
+    await tools.tap.handler({
+      sessionId,
+      using: "accessibility id",
+      value: "Login",
+      screenshot: false,
+    });
+    expect(hub.calls.some((c) => String(c.body?.script ?? "").includes("blur()"))).toBe(false);
+    expect(hub.calls.some((c) => c.path === "/session/hub-123/element/shown-2/click")).toBe(true);
+  });
+
   it("takes WebDriver/Appium locators directly", async () => {
     const { hub, tools, sessionId } = await readySession();
     await tools.tap.handler({ sessionId, using: "accessibility id", value: "Login" });

@@ -11,7 +11,7 @@ import {
 } from "./session-extensions.js";
 import logger from "../lib/logger.js";
 import { TUNNEL_DOCS_URL } from "../lib/mode-text.js";
-import { HubAuth, HubClient, HubError, elementId } from "./hub-client.js";
+import { HubAuth, HubClient, HubError, elementId, elementRef } from "./hub-client.js";
 import { dialogNotice, isAlertOpen, noteNewTabs } from "./session-actions.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 import "./page-tools.js"; // registers getPageSnapshot and getPageText
@@ -135,6 +135,20 @@ const maxMinutesOf = (e: { data?: Record<string, any> }): number =>
 const TUNNEL_IDENTIFIER = /^[A-Za-z0-9._-]{1,100}$/;
 const MAX_ELEMENTS = 120;
 const ACTION_SETTLE_MS = 300;
+
+// See closeAndroidKeyboard.
+const KEYBOARD_CLOSE_WAIT_MS = 1500;
+const KEYBOARD_GAP_PX = 50;
+const ANDROID_BLUR_SCRIPT = `
+  var a = document.activeElement, t = arguments[0];
+  if (!a || a === document.body || a === t || (t && a.contains && a.contains(t))) return false;
+  var editable = a.isContentEditable || a.tagName === "TEXTAREA" ||
+    (a.tagName === "INPUT" && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/i.test(a.type));
+  if (!editable) return false;
+  a.blur();
+  return true;`;
+const KEYBOARD_GAP_SCRIPT =
+  "return window.visualViewport ? window.innerHeight - window.visualViewport.height : 0";
 const BLOCKED_SCHEMES = /^(file|javascript|data|content|about|chrome|blob|view-source)$/;
 const screenshotArg = z
   .boolean()
@@ -1278,6 +1292,36 @@ export function addSessionTools(
     },
   };
 
+  // Real Android Chrome: after typeText the soft keyboard is still up, and a
+  // WebDriver element click lands while it closes and the viewport grows back.
+  // Chrome reports success but the click goes nowhere (a login form stayed
+  // unsubmitted on a Galaxy S23; reproduced with plain WebDriver, 2026-12-18).
+  // Blurring the focused field first and waiting until the visual viewport is
+  // full height again made the same click submit. Skipped when the target is
+  // the focused field itself or nothing editable has focus. Never fails the tap.
+  async function closeAndroidKeyboard(hub: HubClient, id: string, webId: string) {
+    try {
+      const blurred = await hub.request("POST", hub.s(id, "/execute/sync"), {
+        script: ANDROID_BLUR_SCRIPT,
+        args: [elementRef(webId)],
+      });
+      if (!blurred) return;
+      const deadline = Date.now() + KEYBOARD_CLOSE_WAIT_MS;
+      while (Date.now() < deadline) {
+        const gap = Number(
+          await hub.request("POST", hub.s(id, "/execute/sync"), {
+            script: KEYBOARD_GAP_SCRIPT,
+            args: [],
+          })
+        );
+        if (!(gap > KEYBOARD_GAP_PX)) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } catch (err) {
+      if (isEndedSession(err)) throw err;
+    }
+  }
+
   tools.tap = {
     name: "tap",
     description:
@@ -1295,6 +1339,9 @@ export function addSessionTools(
       const t = await resolveTarget(e, hub, id, args);
       const webId = t.webId;
       if (webId) {
+        if (e.kind === "mobile-browser" && e.platform === "android") {
+          await closeAndroidKeyboard(hub, id, webId);
+        }
         await hub.request("POST", hub.s(id, `/element/${webId}/click`));
       } else {
         await pointer(hub, id, e.kind, [

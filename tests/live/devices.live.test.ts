@@ -9,7 +9,7 @@
 // TB_LIVE_IOS_APP_DEVICE, TB_LIVE_IOS_VERSION. Most real iPhone models are a
 // single phone that needs ~10 minutes of cleanup after a session (TB-1479),
 // so the app case picks a currently free iPhone other than Safari's model. Only cases named in TB_LIVE_ONLY run when it is set
-// (comma list of: desktop, android-browser, android-app, ios-browser, ios-app).
+// (comma list of: desktop, android-browser, android-login, android-app, ios-browser, ios-app).
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -140,6 +140,47 @@ describe.skipIf(!live)("live: real hub and devices", () => {
       const swipe = await call("swipe", { sessionId: sid, direction: "up" });
       expect(swipe.isError, textOf(swipe)).toBeFalsy();
       expect(Number(await js(sid, "return window.scrollY"))).toBeGreaterThan(0);
+      await call("stopSession", { sessionId: sid });
+    },
+    600_000
+  );
+
+  // Regression for the soft keyboard eating the first element tap after
+  // typeText on real Android Chrome (2026-12-18 client runs, both clients).
+  it.skipIf(!want("android-login"))(
+    "a form submits with one tap after typing on a real Android phone",
+    async () => {
+      const sid = await startReady({
+        platform: "Android",
+        deviceName: process.env.TB_LIVE_ANDROID ?? "Galaxy S24",
+        url: "https://the-internet.herokuapp.com/login",
+      });
+      for (const [css, value] of [
+        ["#username", "tomsmith"],
+        ["#password", "SuperSecretPassword!"],
+      ]) {
+        const typed = await call("typeText", {
+          sessionId: sid,
+          using: "css selector",
+          value: css,
+          text: value,
+          screenshot: false,
+        });
+        expect(typed.isError, textOf(typed)).toBeFalsy();
+      }
+      const tap = await call("tap", {
+        sessionId: sid,
+        using: "css selector",
+        value: "button[type=submit]",
+        screenshot: false,
+      });
+      expect(tap.isError, textOf(tap)).toBeFalsy();
+      let page = "";
+      for (let i = 0; i < 10 && !page.includes("secure area"); i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        page = textOf(await call("getPageText", { sessionId: sid }));
+      }
+      expect(page).toContain("You logged into a secure area!");
       await call("stopSession", { sessionId: sid });
     },
     600_000
