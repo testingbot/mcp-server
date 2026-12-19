@@ -9,6 +9,12 @@
   },
   "websiteUrl": "https://testingbot.com/support/ai/mcp",
   "version": "1.5.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.testingbot.com/mcp"
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",
