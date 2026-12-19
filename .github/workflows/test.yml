@@ -53,3 +53,17 @@ jobs:
         run: '"$CHROMEWEBDRIVER/chromedriver" --version && google-chrome --version'
       - name: Run e2e harness
         run: npm run test:e2e
+  pnpm-typecheck:
+    # Directories like Glama build with `pnpm install && pnpm run build`. pnpm's
+    # non-flat node_modules turns some inferred types into TS2742 errors that an
+    # npm install never shows (createHostedApp, 2026-12-19).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g pnpm@10
+      - run: pnpm install --no-frozen-lockfile
+      - name: Type-check the build (tsc) under pnpm
+        run: pnpm exec tsc --noEmit -p .

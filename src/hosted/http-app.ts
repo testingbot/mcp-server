@@ -1,4 +1,4 @@
-import express, { NextFunction, Request, Response } from "express";
+import express, { type Express, NextFunction, Request, Response } from "express";
 import crypto from "crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import logger from "../lib/logger.js";
@@ -124,7 +124,7 @@ export function protectedResourceMetadataUrl(resourceUrl: string): string {
   return `${u.origin}/.well-known/oauth-protected-resource${u.pathname === "/" ? "" : u.pathname}`;
 }
 
-export function createHostedApp(opts: HostedAppOptions) {
+export function createHostedApp(opts: HostedAppOptions): Express {
   const app = express();
   const policies = opts.policies ?? hostedToolPolicies();
   const limiter = opts.rateLimiter ?? new RateLimiter();
