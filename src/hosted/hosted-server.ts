@@ -1,5 +1,12 @@
 import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListResourcesRequestSchema,
+  McpError,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { createRequire } from "module";
 import { TestingBotConfig } from "../lib/types.js";
 import { toolInputSchema } from "../lib/tool-schema.js";
@@ -17,6 +24,13 @@ import addAppAutomateTools from "../tools/app-automate.js";
 import { annotationsFor, HostedToolPolicy, securitySchemesFor } from "./tool-policy.js";
 import { addSessionTools, Principal, SessionRegistry, sessionRegistry } from "./session-tools.js";
 import { checkToolArgs } from "./tool-args.js";
+import {
+  LIVE_VIEW_PANEL_URI,
+  hasPanel,
+  panelResource,
+  panelResourceContents,
+  panelToolMeta,
+} from "./live-view-panel.js";
 
 const require = createRequire(import.meta.url);
 const packageJson = require("../../package.json");
@@ -126,7 +140,10 @@ export function listHostedTools(
       description: t.description,
       inputSchema: toolInputSchema(t.schema),
       annotations: { title, ...annotations },
-      _meta: { securitySchemes: securitySchemesFor(policies[t.name]) },
+      _meta: {
+        securitySchemes: securitySchemesFor(policies[t.name]),
+        ...(hasPanel(t.name) ? panelToolMeta() : {}),
+      },
     };
   });
 }
@@ -157,8 +174,19 @@ export function createHostedMcpServer(opts: {
   );
   const server = new McpServer(
     { name: packageJson.name, version: packageJson.version, title: "TestingBot" },
-    { capabilities: { tools: {} }, instructions: HOSTED_INSTRUCTIONS }
+    { capabilities: { tools: {}, resources: {} }, instructions: HOSTED_INSTRUCTIONS }
   );
+
+  // The live-view panel (MCP Apps); public like tools/list, it holds no data.
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: [panelResource()],
+  }));
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    if (request.params.uri !== LIVE_VIEW_PANEL_URI) {
+      throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${request.params.uri}`);
+    }
+    return panelResourceContents();
+  });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: listHostedTools(tools, opts.policies),
