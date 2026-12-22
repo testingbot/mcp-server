@@ -75,6 +75,10 @@ export async function panelData(
         ? r.url
         : undefined;
     if (!url) return { ...base, message: "The live view is not available for this session." };
+    if (mode === "view" && r.viewable === false && r.controllable === true) {
+      const shown = await emulatorView(e, ctx, base, r);
+      if (shown) return shown;
+    }
     return {
       ...base,
       url,
@@ -82,7 +86,7 @@ export async function panelData(
       viewable: r.viewable !== false,
       message:
         r.viewable === false
-          ? "This kind of session (an emulator, simulator or iPhone) has no live picture that can be shown here."
+          ? "This kind of session has no live picture that can be shown here."
           : undefined,
     };
   } catch (err: any) {
@@ -100,6 +104,38 @@ export async function panelData(
 }
 
 // Tools that change the device wait while the user has control; looking does not.
+// An emulator's picture and input share one gRPC channel, so web has no
+// view-only link for it (viewable: false, controllable: true). The panel
+// watches it through a take-control link opened with view=1: the page wires
+// no input. Minting one needs the write scope and is audit-logged like any
+// control link; a read-only grant keeps the "no live picture" message. The
+// link must be opened within ten minutes but the stream it starts lasts
+// (web's natter token: 2 h), so the panel keeps the view link's expiry.
+async function emulatorView(
+  e: Entry,
+  ctx: SessionContext,
+  base: PanelData,
+  viewLink: any
+): Promise<PanelData | undefined> {
+  try {
+    const r = await ctx.api.request({
+      method: "POST",
+      url: `/tests/${encodeURIComponent(e.hubSessionId!)}/live_control_link`,
+    });
+    if (typeof r?.url !== "string" || !r.url.startsWith("https://testingbot.com/tests/")) return undefined;
+    const url = new URL(r.url);
+    url.searchParams.set("view", "1");
+    return {
+      ...base,
+      url: url.toString(),
+      expiresAt: typeof viewLink.expires_at === "string" ? viewLink.expires_at : undefined,
+      viewable: true,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 const ALWAYS_ALLOWED = new Set(["handOffToUser", "stopSession", "startSession"]);
 function acts(tool: string) {
   return !ALWAYS_ALLOWED.has(tool) && hostedToolPolicy(tool)?.scope === "mcp:write";
