@@ -230,6 +230,59 @@ describe("session lifecycle", () => {
     ).toBeUndefined();
   });
 
+  describe("the plan's session limit", () => {
+    const phone = { platform: "Android", deviceName: "Pixel 9" };
+    const emulator = { ...phone, realDevice: false };
+    async function toolsFor(getUserInfo: () => Promise<any>) {
+      const hub = fakeHub({ shot: await png(100, 200) });
+      const reg = new SessionRegistry({
+        hubUrl: "https://hub.test/wd/hub",
+        fetchImpl: hub.fetchImpl,
+      });
+      return addSessionTools(reg, alice, { getUserInfo });
+    }
+    async function startMany(tools: any, args: any, n: number) {
+      for (let i = 0; i < n; i++)
+        expect((await tools.startSession.handler(args)).isError).toBeUndefined();
+    }
+
+    it("lets a five-session pack run five, not three", async () => {
+      const tools = await toolsFor(async () => ({ max_concurrent: 5, max_concurrent_mobile: 5 }));
+      await startMany(tools, { platform: "WIN11" }, 5);
+      const sixth = await tools.startSession.handler({ platform: "WIN11" });
+      expect(sixth.isError).toBe(true);
+      expect(textOf(sixth)).toContain("plan runs 5 browser or emulator sessions at a time");
+    });
+
+    it("counts real devices apart from browsers and emulators", async () => {
+      const tools = await toolsFor(async () => ({ max_concurrent: 2, max_concurrent_mobile: 1 }));
+      await startMany(tools, phone, 1);
+      await startMany(tools, emulator, 1);
+      await startMany(tools, { platform: "WIN11" }, 1);
+      expect(textOf(await tools.startSession.handler(phone))).toContain("1 real device session at");
+      expect((await tools.startSession.handler(emulator)).isError).toBe(true);
+    });
+
+    it("frees a place when a session stops", async () => {
+      const tools = await toolsFor(async () => ({ max_concurrent: 1 }));
+      const r = await tools.startSession.handler({ platform: "WIN11" });
+      const { sessionId } = JSON.parse(textOf(r).split(" Screenshot")[0]);
+      await tools.stopSession.handler({ sessionId });
+      await startMany(tools, { platform: "WIN11" }, 1);
+    });
+
+    it.each([
+      ["the lookup fails", () => Promise.reject(new Error("API down"))],
+      ["the account has no limit in it", () => Promise.resolve({})],
+    ])("falls back to three when %s", async (_, lookup) => {
+      const tools = await toolsFor(lookup as () => Promise<any>);
+      await startMany(tools, { platform: "WIN11" }, 3);
+      expect(textOf(await tools.startSession.handler({ platform: "WIN11" }))).toContain(
+        "already have 3 sessions"
+      );
+    });
+  });
+
   it("needs a signed-in user", async () => {
     const reg = new SessionRegistry({
       hubUrl: "https://hub.test/wd/hub",
