@@ -97,7 +97,7 @@ export interface SessionToolsOptions {
     readyMs: number | null;
     ok: boolean;
   }) => void;
-  maxSessionsPerUser?: number;
+  maxSessionsPerUser?: number; // used only when the plan's own limit is unknown
   screenshotMaxSide?: number;
   now?: () => number;
 }
@@ -131,9 +131,16 @@ export function sessionMaxMinutes(requested: unknown): number {
 const maxMinutesOf = (e: { data?: Record<string, any> }): number =>
   e.data?.maxMinutes ?? DEFAULT_MAX_MINUTES;
 
+// Plans count physical devices apart from browsers, emulators and simulators.
+// Handles stored before `real` was kept count as physical when mobile, the
+// default of startSession.
+const isPhysical = (e: { platform: string; data?: Record<string, any> }): boolean =>
+  e.platform !== "desktop" && e.data?.real !== false;
+
 // A tunnel's identifier (--tunnel-identifier): letters, digits and . _ - only.
 const TUNNEL_IDENTIFIER = /^[A-Za-z0-9._-]{1,100}$/;
 const MAX_ELEMENTS = 120;
+const PLAN_LOOKUP_MS = 5_000;
 const ACTION_SETTLE_MS = 300;
 
 // See closeAndroidKeyboard.
@@ -884,6 +891,28 @@ export function addSessionTools(
     return { identifier: value };
   }
 
+  // How many sessions of this sort the plan (or minute pack) runs at once, or
+  // null when the account cannot be read: a failed lookup never blocks a start.
+  async function planLimit(physical: boolean): Promise<number | null> {
+    if (!api?.getUserInfo) return null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const info: any = await Promise.race([
+        api.getUserInfo(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timed out")), PLAN_LOOKUP_MS);
+        }),
+      ]);
+      const n = Number(physical ? info?.max_concurrent_mobile : info?.max_concurrent);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    } catch (err) {
+      logger.warn(`startSession: reading the plan's session limit failed: ${hubMessage(err)}`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   tools.startSession = {
     name: "startSession",
     description:
@@ -979,17 +1008,27 @@ export function addSessionTools(
         description:
           describeTarget({ ...args, browserName: built.caps.browserName }) +
           (tunnelIdentifier ? ` via tunnel ${tunnelIdentifier}` : ""),
-        data: { maxMinutes: sessionMaxMinutes(args.maxMinutes) },
+        data: {
+          maxMinutes: sessionMaxMinutes(args.maxMinutes),
+          real: built.platform !== "desktop" && args.realDevice !== false,
+        },
       };
+      const physical = isPhysical(e);
+      const fromPlan = await planLimit(physical);
+      const limit = fromPlan ?? registry.opts.maxSessionsPerUser;
       const full = await registry.withOwnerLock(p.sub, async () => {
-        if ((await registry.activeFor(p.sub)).length >= registry.opts.maxSessionsPerUser)
-          return true;
+        const open = await registry.activeFor(p.sub);
+        // Without a plan limit every open session counts, whatever its sort.
+        const counted = fromPlan ? open.filter((o) => isPhysical(o) === physical) : open;
+        if (counted.length >= limit) return true;
         await registry.add(e);
         return false;
       });
       if (full) {
         return fail(
-          `You already have ${registry.opts.maxSessionsPerUser} sessions open through this connector. Stop one with stopSession first.`
+          fromPlan
+            ? `The user's plan runs ${limit} ${physical ? "real device" : "browser or emulator"} session${limit === 1 ? "" : "s"} at a time, and ${limit === 1 ? "one is" : "that many are"} already open through this connector. Stop one with stopSession first. A larger plan or minute pack runs more: https://testingbot.com/pricing`
+            : `You already have ${limit} sessions open through this connector. Stop one with stopSession first.`
         );
       }
       const hub = registry.client(p.auth);
@@ -1030,7 +1069,7 @@ export function addSessionTools(
               handle: e.handle,
               kind: e.kind,
               platform: e.platform,
-              real: e.platform !== "desktop" && args.realDevice !== false,
+              real: physical,
               readyMs: e.state === "ready" ? e.lastUsed - e.startedAt : null,
               ok: e.state === "ready" && !e.error,
             });
