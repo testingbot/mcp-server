@@ -7,6 +7,8 @@
 
 TestingBot's official Model Context Protocol (MCP) server implementation. This server enables AI assistants to interact with TestingBot's testing infrastructure, allowing you to manage tests, browsers, devices, and more through conversational interfaces.
 
+Using this with a coding agent? See [TestingBot for Agents](https://testingbot.com/agents): real phones and browsers your agent can use to check its own work.
+
 ![Claude Code using the TestingBot MCP server to open Chrome on Windows 11 and read a page](https://github.com/user-attachments/assets/039c1248-4e28-4f8b-b33f-209ea42297b5)
 
 ## ⚡ One-Click Install
