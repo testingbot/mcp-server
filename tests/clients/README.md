@@ -33,7 +33,7 @@ This page records what each MCP client expects from us, and where each test chec
 | Cursor | DCR | `http://localhost:8787/callback`; web `https://www.cursor.com/agents/mcp/oauth/callback`. Old builds used `cursor://…`, which we refuse (custom schemes can be claimed by any app). | `scopes_supported` |
 | Perplexity | DCR | `https://www.perplexity.ai/rest/connections/oauth_callback` | |
 | Mistral Le Chat | DCR | `https://callback.mistral.ai/v1/integrations_auth/oauth2_callback` (third-party source) | |
-| Antigravity CLI (Google) | No MCP OAuth at all (1.5.30): headless and interactive both report `tools/call: Unauthorized` and never open a sign-in. Antigravity users need the local (stdio) server with an API key. | | |
+| Antigravity CLI (Google) | No MCP OAuth at all (1.5.40): headless and interactive both report `tools/call: Unauthorized` and never open a sign-in. Antigravity users need the local (stdio) server with an API key. | | |
 
 Limits on tool names and schemas that the tests enforce:
 
@@ -58,7 +58,7 @@ Each client signed in with real OAuth against testingbot.com, then did the same 
 | ChatGPT (Plus, Plugins → Add → Add custom MCP server) | CIMD `chatgpt.com/oauth/client.json`; it discovered all of this itself and asked for `mcp:read mcp:write offline_access` | startSession, getPageSnapshot, selectOption, getPageSnapshot, stopSession | PASS (56 s) |
 | Codex CLI | CIMD, loopback `127.0.0.1` | startSession, getPageSnapshot, selectOption, getPageSnapshot, stopSession | PASS |
 | Claude Code | CIMD, loopback `localhost`, `prompt=consent`, via `/mcp` → Authenticate | startSession, selectOption, executeScript, stopSession | PASS |
-| Antigravity CLI 1.5.30 | Never starts a sign-in (see the table above) | | Not supported |
+| Antigravity CLI 1.5.40 | Never starts a sign-in (see the table above) | | Not supported |
 | Gemini CLI 0.58 | Not run: the free tier refuses this account, and Vertex AI needs `aiplatform.endpoints.predict` on the GCP project. In an `expect` session its terminal UI stalls after the splash screen. | | Not run |
 
 Notes:
