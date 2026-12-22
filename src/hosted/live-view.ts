@@ -122,7 +122,8 @@ async function emulatorView(
       method: "POST",
       url: `/tests/${encodeURIComponent(e.hubSessionId!)}/live_control_link`,
     });
-    if (typeof r?.url !== "string" || !r.url.startsWith("https://testingbot.com/tests/")) return undefined;
+    if (typeof r?.url !== "string" || !r.url.startsWith("https://testingbot.com/tests/"))
+      return undefined;
     const url = new URL(r.url);
     url.searchParams.set("view", "1");
     return {
