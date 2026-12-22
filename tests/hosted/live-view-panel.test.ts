@@ -97,6 +97,34 @@ describe("showLiveView", () => {
     expect(s.requests).toHaveLength(2);
   });
 
+  it("watches an emulator through a view=1 take-control link", async () => {
+    const s = await setup((path) =>
+      path.endsWith("live_view_link")
+        ? { body: { url: VIEW, expires_at: "2099-01-01T00:00:00Z", viewable: false, controllable: true } }
+        : {}
+    );
+    const r = await s.tools.showLiveView.handler({ sessionId: s.sessionId });
+    const panel = r._meta[PANEL_META_KEY];
+    expect(s.requests.map((q) => q.url)).toEqual([
+      "/tests/hub-secret-1/live_view_link",
+      "/tests/hub-secret-1/live_control_link",
+    ]);
+    expect(panel).toMatchObject({ mode: "view", viewable: true, expiresAt: "2099-01-01T00:00:00Z" });
+    expect(panel.url).toBe(`${CONTROL}&view=1`);
+    expect(r.structuredContent.shown).toBe(true);
+  });
+
+  it("keeps the message when the control link is refused (read-only grant)", async () => {
+    const s = await setup((path) =>
+      path.endsWith("live_view_link")
+        ? { body: { url: VIEW, expires_at: "2099-01-01T00:00:00Z", viewable: false, controllable: true } }
+        : { status: 403 }
+    );
+    const r = await s.tools.showLiveView.handler({ sessionId: s.sessionId });
+    expect(r._meta[PANEL_META_KEY].viewable).toBe(false);
+    expect(r.structuredContent.shown).toBe(false);
+  });
+
   it("explains a session with no embeddable stream", async () => {
     const s = await setup(() => ({
       body: { url: VIEW, expires_at: "2099-01-01T00:00:00Z", viewable: false },
