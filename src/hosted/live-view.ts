@@ -7,6 +7,7 @@ import {
   type SessionToolDef,
 } from "./session-extensions.js";
 import { hostedToolPolicy, registerHostedTools } from "./tool-policy.js";
+import { PANEL_META_KEY, registerPanelTools, type PanelData } from "./live-view-panel.js";
 
 // Watching a session, handing it to the signed-in person, and its recording.
 //
@@ -50,6 +51,54 @@ async function liveUrl(e: Entry, ctx: SessionContext) {
   return id ? dashboardTestUrl(id) : undefined;
 }
 
+// A fresh signed link for the live-view panel (POST /v1/tests/:id/live_view_link
+// or live_control_link, with the caller's token). Goes only into a result's
+// _meta, which hosts give the panel and keep out of the model's context.
+export async function panelData(
+  e: Entry,
+  ctx: SessionContext,
+  mode: "view" | "control"
+): Promise<PanelData> {
+  const dashboardUrl = await liveUrl(e, ctx);
+  const base: PanelData = { mode, viewable: false, sessionId: e.handle, dashboardUrl };
+  if (!e.hubSessionId || !ctx.api?.request) {
+    return { ...base, message: "The live view is not available for this session." };
+  }
+  const path = mode === "control" ? "live_control_link" : "live_view_link";
+  try {
+    const r = await ctx.api.request({
+      method: "POST",
+      url: `/tests/${encodeURIComponent(e.hubSessionId)}/${path}`,
+    });
+    const url =
+      typeof r?.url === "string" && r.url.startsWith("https://testingbot.com/tests/")
+        ? r.url
+        : undefined;
+    if (!url) return { ...base, message: "The live view is not available for this session." };
+    return {
+      ...base,
+      url,
+      expiresAt: typeof r.expires_at === "string" ? r.expires_at : undefined,
+      viewable: r.viewable !== false,
+      message:
+        r.viewable === false
+          ? "This kind of session (an emulator, simulator or iPhone) has no live picture that can be shown here."
+          : undefined,
+    };
+  } catch (err: any) {
+    const status = err?.statusCode;
+    return {
+      ...base,
+      message:
+        status === 404
+          ? "The session is not running on TestingBot (yet). Try again in a few seconds."
+          : status === 422
+            ? "This session can't be controlled from here. Open it in the dashboard and use Transfer to Live Session."
+            : "The live view could not be loaded.",
+    };
+  }
+}
+
 // Tools that change the device wait while the user has control; looking does not.
 const ALWAYS_ALLOWED = new Set(["handOffToUser", "stopSession", "startSession"]);
 function acts(tool: string) {
@@ -66,6 +115,28 @@ const HANDOFF_STEP: Record<string, string> = {
 
 export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToolDef> {
   return {
+    showLiveView: {
+      name: "showLiveView",
+      description:
+        "Show the running session live in the chat, for the user to watch (view-only; clients without app panels get a dashboard link). Call it once after startSession when the user wants to follow along, not after every step.",
+      schema: { sessionId: ctx.sessionIdArg },
+      handler: async (args: any) => {
+        const { e } = await ctx.ready(args.sessionId);
+        const panel = await panelData(e, ctx, "view");
+        const shown = panel.url && panel.viewable;
+        const lines = [
+          shown
+            ? "The live view is shown to the user in the chat (if this client shows app panels)."
+            : `No live picture in the chat: ${panel.message ?? "not available."}`,
+          `The user can also watch at ${panel.dashboardUrl ?? `${DASHBOARD_URL} (open the running test there)`}.`,
+        ];
+        return {
+          content: [{ type: "text", text: lines.join(" ") }],
+          structuredContent: { shown: Boolean(shown), sessionId: e.handle },
+          _meta: { [PANEL_META_KEY]: panel },
+        };
+      },
+    },
     handOffToUser: {
       name: "handOffToUser",
       description:
@@ -114,7 +185,10 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
         ]
           .filter(Boolean)
           .join(" ");
-        return text(
+        // Clients with app panels also show the session with mouse and keyboard
+        // in the chat (a ten-minute take-control link, recorded in the team log).
+        const panel = await panelData(e, ctx, "control");
+        const result = text(
           [
             "Handed over. Pass these steps on to the user:",
             `1. ${where} (signed in to TestingBot). It shows this session live.`,
@@ -123,8 +197,14 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
             '4. When you are done, close that tab (or click the Live session\'s stop button: it only closes the live view) and say so here. Do not click "Stop test" or "Breakpoint/Pause" on the test page: the first ends the session, the second freezes it.',
             `TestingBot keeps the session open while that live view is open, for up to 30 minutes. Once it is closed, the session ends after about ${idleMin} minutes without commands from you.`,
             "When they say they are done, call handOffToUser with action 'resume'.",
+            ...(panel.url && panel.viewable
+              ? [
+                  "If this client shows app panels, the user can also do it right here in the chat, in the live-view panel below.",
+                ]
+              : []),
           ].join("\n")
         );
+        return { ...result, _meta: { [PANEL_META_KEY]: panel } };
       },
     },
   };
@@ -132,7 +212,9 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
 
 registerHostedTools({
   handOffToUser: { scope: "mcp:write", title: "Hand the session to the user", idempotent: true },
+  showLiveView: { scope: "mcp:read", title: "Show the session live", idempotent: true },
 });
+registerPanelTools(["showLiveView", "handOffToUser"]);
 
 registerSessionFeature({
   name: "live-view",
