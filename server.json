@@ -8,7 +8,7 @@
     "source": "github"
   },
   "websiteUrl": "https://testingbot.com/support/ai/mcp",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "remotes": [
     {
       "type": "streamable-http",
@@ -19,7 +19,7 @@
     {
       "registryType": "npm",
       "identifier": "@testingbot/mcp-server",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "transport": {
         "type": "stdio"
       },
