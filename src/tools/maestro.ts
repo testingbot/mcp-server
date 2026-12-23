@@ -152,13 +152,13 @@ env:
 - \`scroll\`, \`scrollUntilVisible: { element: { text: "..." }, direction: DOWN }\`
 - \`swipe: { direction: LEFT }\` or with \`start\`/\`end\` points
 - \`back\` (Android), \`hideKeyboard\`, \`pressKey: Home|Enter|Back\`
-- \`openLink: https://example.com\` (deep links supported)
+- \`openLink: https://example.com\` (deep links supported; not supported on real iPhones/iPads yet)
 - \`waitForAnimationToEnd\`, \`extendedWaitUntil: { visible: { text: "..." }, timeout: 10000 }\`
 - \`assertVisible\` / \`assertNotVisible\` / \`assertTrue: \${output.x == 'y'}\`
 - \`runFlow: subflow.yaml\` (compose flows), \`runFlow: { when: { visible: "..." }, file: ... }\` (conditional)
 - \`runScript: script.js\` (JavaScript, results in \`output\`), \`evalScript: \${...}\`
 - \`repeat: { times: 3, commands: [...] }\`
-- \`setLocation: { latitude: 50.8, longitude: 4.4 }\`, \`travel\` (GPS route)
+- \`setLocation: { latitude: 50.8, longitude: 4.4 }\`, \`travel\` (GPS route) — on a real iPhone/iPad this needs iOS 16.4 or later
 - \`addMedia: ["./receipt.png"]\` (push files to the device gallery)
 
 ### Selectors
