@@ -73,6 +73,13 @@ const targets = [
     },
   },
   {
+    path: resolve(repoRoot, "plugins/chatgpt/plugin.json"),
+    apply: (data) => {
+      data.version = version;
+      return data;
+    },
+  },
+  {
     path: resolve(repoRoot, "plugins/testingbot/.antigravity-plugin/plugin.json"),
     apply: (data) => {
       data.version = version;

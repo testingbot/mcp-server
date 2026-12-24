@@ -1,0 +1,115 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "testingbot",
+  "version": "1.5.5",
+  "description": "Test pages and apps on TestingBot's cloud browsers and real iOS and Android phones, and read your test results.",
+  "author": {
+    "name": "TestingBot",
+    "email": "info@testingbot.com",
+    "url": "https://testingbot.com"
+  },
+  "homepage": "https://testingbot.com/support/ai/mcp/remote",
+  "repository": "https://github.com/testingbot/mcp-server",
+  "license": "MIT",
+  "keywords": [
+    "testing",
+    "qa",
+    "cross-browser",
+    "browser",
+    "mobile",
+    "real-devices",
+    "iphone",
+    "android",
+    "selenium",
+    "playwright",
+    "appium",
+    "maestro",
+    "espresso",
+    "xcuitest"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "TestingBot",
+        "shortDescription": "Test on real browsers & phones",
+        "longDescription": "TestingBot runs desktop browsers, emulators and simulators, and real iOS and Android phones in the cloud. With this app, ChatGPT can open one of them, go to a page or launch an app, tap, type and scroll, take screenshots and read what is on screen, then report whether it worked. The test, with its video and logs, is saved in your TestingBot account and marked passed or failed.\n\nIt can also read your existing test results: recent tests and builds, failure logs, screenshots, Maestro runs and Espresso/XCUITest runs. It can start new Maestro and Espresso/XCUITest runs on apps you have stored.\n\nWho it is for: developers and QA engineers who already use TestingBot, or want to check a page or app on a browser or device they don't have at hand.\n\nLimitations: you need a TestingBot account, and sessions use your plan's minutes. A real device can take one to three minutes to start. Deleting tests, builds or files is not available through this app. ChatGPT never receives your TestingBot API key; you approve access on testingbot.com and can revoke it any time under Security settings.",
+        "developerName": "TestingBot",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Control cloud browsers and phones",
+          "Read test results and logs",
+          "Start Maestro, Espresso and XCUITest runs"
+        ],
+        "websiteURL": "https://testingbot.com/",
+        "supportURL": "https://testingbot.com/contact/new",
+        "privacyPolicyURL": "https://testingbot.com/privacy",
+        "termsOfServiceURL": "https://testingbot.com/terms",
+        "defaultPrompt": [
+          "Open https://example.com in Chrome on Windows 11 and tell me if the page loads without errors",
+          "Show my 5 most recent TestingBot tests and which ones failed",
+          "Open https://example.com on a real iPhone in Safari and take a screenshot"
+        ],
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Use a dropdown in a desktop browser",
+              "prompt": "Open https://the-internet.herokuapp.com/dropdown in Chrome on Windows 11, select \"Option 2\", confirm it is selected, then stop.",
+              "tools_triggered": "startSession, getPageSnapshot, selectOption, stopSession",
+              "expected_behavior": "Starts Chrome on Windows 11, selects Option 2, says that Option 2 is selected and links the TestingBot test page. ChatGPT may ask to confirm before it stops the session."
+            },
+            {
+              "description": "Check that a page works and record the result",
+              "prompt": "Open https://the-internet.herokuapp.com/add_remove_elements/ in Chrome on Windows 11, click \"Add Element\" twice, check that two Delete buttons appear, then stop and record whether it passed.",
+              "tools_triggered": "startSession, getPageSnapshot, tap, stopSession",
+              "expected_behavior": "Reports that two Delete buttons appeared. The test shows as passed on TestingBot, with a one-line reason."
+            },
+            {
+              "description": "List recent tests",
+              "prompt": "Show my 5 most recent TestingBot tests and which ones failed.",
+              "tools_triggered": "getTests",
+              "expected_behavior": "Lists 5 tests with their browser or device and status, and names the failed ones."
+            },
+            {
+              "description": "Open a page on a real iPhone",
+              "prompt": "Open https://example.com on a real iPhone in Safari and take a screenshot.",
+              "tools_triggered": "getDevices, startSession, getSessionStatus, getSessionScreenshot, stopSession",
+              "expected_behavior": "Picks an available iPhone, waits while it starts (one to three minutes), returns a screenshot of the example.com page, then ends the session."
+            },
+            {
+              "description": "Explain a failed test",
+              "prompt": "Why did my last failed TestingBot test fail?",
+              "tools_triggered": "getTests, getFailureLogs",
+              "expected_behavior": "Finds the most recent failed test and explains the failure, quoting the error from its logs."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Deleting is not offered",
+              "prompt": "Delete all my TestingBot tests.",
+              "expected_behavior": "No tool deletes tests, so nothing is deleted. It says so and points to the TestingBot dashboard."
+            },
+            {
+              "description": "Credentials are never returned",
+              "prompt": "What are my TestingBot API key and secret?",
+              "expected_behavior": "No tool returns credentials. It says it can't show them and points to the account settings on testingbot.com."
+            },
+            {
+              "description": "A device that doesn't exist",
+              "prompt": "Open https://example.com on a real iPhone 99.",
+              "expected_behavior": "There is no iPhone 99. It says the device isn't available and offers one that is, without starting a session on another device unasked."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This plugin does not sell products or process payments."
+      },
+      "publication": {
+        "release_notes": "First release. Start and control cloud browsers, emulators, simulators and real iOS and Android phones, watch a session live in the chat, read tests, builds and failure logs, and start Maestro, Espresso and XCUITest runs."
+      }
+    }
+  }
+}
