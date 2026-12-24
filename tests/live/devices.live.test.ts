@@ -13,8 +13,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createHostedApp } from "../../src/hosted/http-app.js";
 import { SessionRegistry } from "../../src/hosted/session-tools.js";
 import { fencedValue, handleOf, imageOf, textOf } from "../harness/harness.js";
@@ -57,7 +56,7 @@ beforeAll(async () => {
     })
   );
   call = (name, args = {}) =>
-    client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }) as Promise<any>;
+    client.callTool({ name, arguments: args }, { timeout: 120_000 }) as Promise<any>;
 });
 afterAll(async () => {
   await client?.close();

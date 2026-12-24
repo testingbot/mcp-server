@@ -1,14 +1,9 @@
-import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import {
-  CallToolRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+  Server as McpServer,
+  type ToolAnnotations,
+  type Transport,
+} from "@modelcontextprotocol/server";
 import { getPrompt, listPrompts } from "./prompts.js";
 import { RESOURCE_TEMPLATES, STATIC_RESOURCES, readResource } from "./resources.js";
 import { TestingBotConfig } from "./lib/types.js";
@@ -47,7 +42,11 @@ import {
 } from "@testingbot/automation-mcp";
 
 export class TestingBotMcpServer {
-  public server: McpServer;
+  // Protocol instances currently serving a client. serveStdio asks for one per
+  // connection, plus a short-lived one for a `server/discover` probe, so the
+  // tools and state live on this class and each instance only routes to them.
+  private servers = new Set<McpServer>();
+  private stdio: StdioServerHandle | null = null;
   public tools: Record<string, any> = {};
   private testingBotApi: any;
   private config: TestingBotConfig;
@@ -58,7 +57,14 @@ export class TestingBotMcpServer {
     this.testingBotApi = testingBotApi;
     this.config = config;
 
-    this.server = new McpServer(
+    this.registerLocalTools();
+  }
+
+  // A protocol instance bound to this server's tools, prompts and resources.
+  // The same definition serves 2025-era clients (initialize handshake) and
+  // 2026-07-28 clients (per-request envelope).
+  public createServer(): McpServer {
+    const server = new McpServer(
       {
         name: packageJson.name || "testingbot-mcp-server",
         version: packageJson.version || "1.0.0",
@@ -74,24 +80,25 @@ export class TestingBotMcpServer {
           prompts: {},
           resources: {},
         },
-        instructions: TestingBotMcpServer.instructions(
-          Boolean(config["testingbot-key"] && config["testingbot-secret"])
-        ),
+        instructions: TestingBotMcpServer.instructions(this.hasCredentials()),
       }
     );
-
-    this.registerLocalTools();
-    this.setupHandlers();
+    this.setupHandlers(server);
+    this.servers.add(server);
+    server.onclose = () => {
+      this.servers.delete(server);
+    };
+    return server;
   }
 
-  private setupHandlers() {
+  private setupHandlers(server: McpServer) {
     // Handle tools/list request
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+    server.setRequestHandler("tools/list", async () => {
       return { tools: this.listTools() };
     });
 
     // Handle tools/call request
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    server.setRequestHandler("tools/call", async (request) => {
       const toolName = request.params.name;
       const toolArgs = request.params.arguments || {};
 
@@ -100,23 +107,23 @@ export class TestingBotMcpServer {
       return this.handleToolCall(toolName, toolArgs);
     });
 
-    this.server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+    server.setRequestHandler("prompts/list", async () => ({
       prompts: listPrompts(),
     }));
 
-    this.server.setRequestHandler(GetPromptRequestSchema, async (request) =>
+    server.setRequestHandler("prompts/get", async (request) =>
       getPrompt(request.params.name, (request.params.arguments ?? {}) as Record<string, string>)
     );
 
-    this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    server.setRequestHandler("resources/list", async () => ({
       resources: STATIC_RESOURCES,
     }));
 
-    this.server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({
+    server.setRequestHandler("resources/templates/list", async () => ({
       resourceTemplates: RESOURCE_TEMPLATES,
     }));
 
-    this.server.setRequestHandler(ReadResourceRequestSchema, async (request) =>
+    server.setRequestHandler("resources/read", async (request) =>
       this.handleResourceRead(request.params.uri)
     );
   }
@@ -141,7 +148,7 @@ export class TestingBotMcpServer {
     name: string;
     description: string;
     inputSchema: any;
-    annotations?: unknown;
+    annotations?: ToolAnnotations;
   }> {
     // Hidden tools are deprecated aliases: still callable, no longer listed.
     return Object.values(this.tools)
@@ -236,10 +243,12 @@ export class TestingBotMcpServer {
       Object.assign(this.tools, next.tools);
       if (previous) await previous.shutdown();
 
-      try {
-        await this.server.sendToolListChanged();
-      } catch {
-        // Client may not support list-changed notifications; harmless.
+      for (const server of this.servers) {
+        try {
+          await server.sendToolListChanged();
+        } catch {
+          // Client may not support list-changed notifications; harmless.
+        }
       }
       logger.info("Re-registered credential-dependent tools after login");
     } catch (error) {
@@ -348,11 +357,24 @@ export class TestingBotMcpServer {
     }
   }
 
+  // Starts serving one client connection: stdin/stdout by default, or the
+  // given transport (tests). serveStdio picks the protocol era from the
+  // client's opening message: an `initialize` handshake is served as before, a
+  // 2026-07-28 envelope gets the new revision. A bare
+  // `server.connect(new StdioServerTransport())` would serve 2025-era clients
+  // only.
+  public serve(transport?: Transport): StdioServerHandle {
+    this.stdio = serveStdio(() => this.createServer(), {
+      transport,
+      onerror: (error) => logger.error({ error: error.message }, "MCP stdio error"),
+    });
+    return this.stdio;
+  }
+
   public async run() {
     await this.preflight();
     await this.registerAutomationTools();
-    const transport = new StdioServerTransport();
-    await this.server.connect(transport);
+    this.serve();
     logger.info("TestingBot MCP Server running on stdio");
   }
 
@@ -377,7 +399,8 @@ export class TestingBotMcpServer {
       logger.error({ error }, "Error while stopping tunnels");
     }
     try {
-      await this.server.close();
+      if (this.stdio) await this.stdio.close();
+      await Promise.all([...this.servers].map((server) => server.close()));
     } catch (error) {
       logger.error({ error }, "Error while closing MCP server");
     }

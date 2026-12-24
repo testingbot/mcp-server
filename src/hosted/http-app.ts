@@ -1,9 +1,15 @@
 import express, { type Express, NextFunction, Request, Response } from "express";
 import crypto from "crypto";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createMcpHandler, isLegacyRequest } from "@modelcontextprotocol/server";
+import {
+  NodeStreamableHTTPServerTransport,
+  toNodeHandler,
+  toWebRequest,
+} from "@modelcontextprotocol/node";
 import logger from "../lib/logger.js";
 import { createBearerApi } from "./bearer-api.js";
-import { createHostedMcpServer } from "./hosted-server.js";
+import { createHostedMcpServer, type HostedMcpServerOptions } from "./hosted-server.js";
 import { Principal, SessionRegistry } from "./session-tools.js";
 import { Introspector, TokenInfo, tokenDigest } from "./introspection.js";
 import { TokenExchangeError, type TokenExchanger } from "./token-exchange.js";
@@ -15,6 +21,9 @@ import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy
 //
 //   POST /mcp      stateless Streamable HTTP, JSON responses only (no
 //                  Mcp-Session-Id, no SSE). GET/DELETE /mcp answer 405.
+//                  Serves both protocol eras from one tool definition: 2025
+//                  clients (initialize handshake) and 2026-07-28 clients
+//                  (per-request envelope, no handshake).
 //   GET  /.well-known/oauth-protected-resource[/mcp]   RFC 9728 metadata
 //   GET  /healthz
 //
@@ -153,7 +162,7 @@ export function createHostedApp(opts: HostedAppOptions): Express {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Authorization, Content-Type, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID"
+      "Authorization, Content-Type, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID"
     );
     res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -222,8 +231,40 @@ export function createHostedApp(opts: HostedAppOptions): Express {
   app.get(mcpPath, methodNotAllowed);
   app.delete(mcpPath, methodNotAllowed);
 
+  // 2026-07-28 requests. The handler builds one server per request from the
+  // options the route below puts in `modernRequest`, after its auth checks.
+  // 2025-era requests never reach it (`legacy: "reject"`): the route serves
+  // those itself, exactly as before.
+  const modernRequest = new AsyncLocalStorage<HostedMcpServerOptions>();
+  const modern = createMcpHandler(
+    () => {
+      const serverOptions = modernRequest.getStore();
+      if (!serverOptions) throw new Error("No request context for the MCP server factory");
+      return createHostedMcpServer(serverOptions);
+    },
+    {
+      legacy: "reject",
+      responseMode: "json",
+      onerror: (error) => logger.warn({ error: error.message }, "mcp handler"),
+      // The SDK's own diagnostics, through our logger instead of the console.
+      logger: {
+        debug: (...args) => logger.debug({ sdk: args.map(String).join(" ") }, "mcp sdk"),
+        warn: (...args) => logger.warn({ sdk: args.map(String).join(" ") }, "mcp sdk"),
+      },
+    }
+  );
+  const serveModern = toNodeHandler(modern, {
+    onerror: (error) => logger.error({ error: error.message }, "mcp request failed"),
+  });
+
   app.post(mcpPath, express.json({ limit: BODY_LIMIT }), async (req: Request, res: Response) => {
     const requestId = crypto.randomUUID();
+    // The SDK's own routing decision: true for a 2025-era request (no
+    // per-request envelope), false for everything the 2026-07-28 path answers.
+    // If it cannot tell, the request takes the 2025 path, as it always did.
+    const legacy = await toWebRequest(req, req.body)
+      .then((webRequest) => isLegacyRequest(webRequest, req.body))
+      .catch(() => true);
     const needed: HostedScope =
       opts.publicDiscovery === false && !req.headers.authorization
         ? "mcp:read"
@@ -269,6 +310,8 @@ export function createHostedApp(opts: HostedAppOptions): Express {
           jsonrpc: "2.0",
           id: req.body.id,
           result: {
+            // Required on a 2026-07-28 result; a 2025 result has no such field.
+            ...(legacy ? {} : { resultType: "complete" }),
             isError: true,
             content: [
               {
@@ -337,7 +380,7 @@ export function createHostedApp(opts: HostedAppOptions): Express {
             client: String(info.client_id ?? ""),
           }
         : null;
-    const server = createHostedMcpServer({
+    const serverOptions: HostedMcpServerOptions = {
       api,
       config: {
         "testingbot-key": "",
@@ -385,8 +428,41 @@ export function createHostedApp(opts: HostedAppOptions): Express {
           "tool call"
         );
       },
-    });
-    const transport = new StreamableHTTPServerTransport({
+    };
+
+    const first = (Array.isArray(req.body) ? req.body[0] : req.body) as JsonRpcMessage | undefined;
+    if (first?.method === "initialize" || first?.method === "server/discover") {
+      const meta = first.params?._meta ?? {};
+      const clientInfo =
+        first.params?.clientInfo ?? meta["io.modelcontextprotocol/clientInfo"] ?? {};
+      logger.info(
+        {
+          requestId,
+          client: String(clientInfo.name ?? "").slice(0, 80),
+          clientVersion: String(clientInfo.version ?? "").slice(0, 40),
+          protocolVersion: String(
+            first.params?.protocolVersion ?? meta["io.modelcontextprotocol/protocolVersion"] ?? ""
+          ).slice(0, 20),
+        },
+        first.method === "initialize" ? "initialize" : "discover"
+      );
+    }
+
+    if (!legacy) {
+      try {
+        await modernRequest.run(serverOptions, () => serveModern(req, res, req.body));
+      } catch (error) {
+        logger.error(
+          { requestId, error: error instanceof Error ? error.message : String(error) },
+          "mcp request failed"
+        );
+        if (!res.headersSent) res.status(500).json(rpcError(req.body, -32603, "Internal error"));
+      }
+      return;
+    }
+
+    const server = createHostedMcpServer(serverOptions);
+    const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
@@ -394,19 +470,6 @@ export function createHostedApp(opts: HostedAppOptions): Express {
       void transport.close();
       void server.close();
     });
-
-    const first = (Array.isArray(req.body) ? req.body[0] : req.body) as JsonRpcMessage | undefined;
-    if (first?.method === "initialize") {
-      logger.info(
-        {
-          requestId,
-          client: String(first.params?.clientInfo?.name ?? "").slice(0, 80),
-          clientVersion: String(first.params?.clientInfo?.version ?? "").slice(0, 40),
-          protocolVersion: String(first.params?.protocolVersion ?? "").slice(0, 20),
-        },
-        "initialize"
-      );
-    }
 
     try {
       await server.connect(transport);

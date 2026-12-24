@@ -262,6 +262,194 @@ describe("bearer API client", () => {
   });
 });
 
+// The 2026-07-28 protocol revision: no initialize handshake; every request
+// carries its protocol version and client identity in `_meta`, with matching
+// MCP-Protocol-Version / Mcp-Method / Mcp-Name headers.
+describe("hosted MCP HTTP app, protocol revision 2026-07-28", () => {
+  const REVISION = "2026-07-28";
+  const envelope = (revision = REVISION) => ({
+    "io.modelcontextprotocol/protocolVersion": revision,
+    "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" },
+    "io.modelcontextprotocol/clientCapabilities": {},
+  });
+
+  function modern(
+    app: any,
+    method: string,
+    params: Record<string, any> = {},
+    token?: string,
+    revision = REVISION
+  ) {
+    const r = request(app)
+      .post("/mcp")
+      .set("Host", HOST)
+      .set("Accept", "application/json, text/event-stream")
+      .set("Content-Type", "application/json")
+      .set("MCP-Protocol-Version", revision)
+      .set("Mcp-Method", method);
+    if (params.name) r.set("Mcp-Name", params.name);
+    if (token) r.set("Authorization", `Bearer ${token}`);
+    return r.send(rpc(method, { ...params, _meta: envelope(revision) }));
+  }
+  const modernCall = (app: any, name: string, args: any = {}, token?: string) =>
+    modern(app, "tools/call", { name, arguments: args }, token);
+
+  beforeEach(() => {
+    api = fakeApi();
+    tokens.tbo_at_viewer = {
+      active: true,
+      sub: "2",
+      client_id: "c1",
+      scope: "mcp:read",
+      aud: RESOURCE,
+      tb_user_role: "viewer",
+    };
+  });
+
+  it("answers server/discover without a token", async () => {
+    const res = await modern(makeApp(), "server/discover");
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/json");
+    expect(res.body.result.supportedVersions).toContain(REVISION);
+    expect(res.body.result.capabilities).toMatchObject({ tools: {}, resources: {} });
+    expect(res.body.result.instructions.length).toBeGreaterThan(100);
+    expect(res.body.result._meta["io.modelcontextprotocol/serverInfo"]).toMatchObject({
+      name: "@testingbot/mcp-server",
+    });
+  });
+
+  it("lists exactly the tools a 2025 client sees", async () => {
+    const app = makeApp();
+    const legacy = await post(app, rpc("tools/list"));
+    const current = await modern(app, "tools/list");
+    expect(current.status).toBe(200);
+    expect(current.body.result.resultType).toBe("complete");
+    expect(legacy.body.result.resultType).toBeUndefined();
+    expect(current.body.result.tools).toEqual(legacy.body.result.tools);
+    expect(current.body.result.tools.length).toBeGreaterThan(10);
+  });
+
+  it("runs a public tool without a token, sending no credentials upstream", async () => {
+    const res = await modernCall(makeApp(), "getBrowsers");
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/json");
+    expect(res.body.result.resultType).toBe("complete");
+    expect(res.body.result.isError).toBeFalsy();
+    expect(res.body.result.content[0].text).toContain("chrome");
+    expect(apiTokens).toEqual([null]);
+  });
+
+  it("answers a protected tools/call without a token with 401 + resource_metadata", async () => {
+    const res = await modernCall(makeApp(), "getTests");
+    expect(res.status).toBe(401);
+    expect(res.headers["www-authenticate"]).toContain('error="invalid_token"');
+    expect(res.headers["www-authenticate"]).toContain(`resource_metadata="${PRM}"`);
+    expect(api.getTests).not.toHaveBeenCalled();
+  });
+
+  it("answers an inactive token with 401, even for discovery", async () => {
+    expect((await modern(makeApp(), "server/discover", {}, "tbo_at_dead")).status).toBe(401);
+    expect((await modern(makeApp(), "tools/list", {}, "tbo_at_dead")).status).toBe(401);
+  });
+
+  it("needs a token for everything when public discovery is off", async () => {
+    const app = makeApp({ publicDiscovery: false });
+    expect((await modern(app, "server/discover")).status).toBe(401);
+    expect((await modern(app, "server/discover", {}, "tbo_at_read")).status).toBe(200);
+  });
+
+  it("runs a read tool with mcp:read and forwards the bearer", async () => {
+    const res = await modernCall(makeApp(), "getTests", {}, "tbo_at_read");
+    expect(res.status).toBe(200);
+    expect(res.body.result.isError).toBeFalsy();
+    expect(api.getTests).toHaveBeenCalled();
+    expect(apiTokens).toEqual(["tbo_at_read"]);
+  });
+
+  it("steps up a write tool with a read-only token: 403 insufficient_scope", async () => {
+    const res = await modernCall(makeApp(), "stopTest", { sessionId: "abc" }, "tbo_at_read");
+    expect(res.status).toBe(403);
+    expect(res.headers["www-authenticate"]).toContain('error="insufficient_scope"');
+    expect(api.stopTest).not.toHaveBeenCalled();
+  });
+
+  it("runs a write tool with mcp:write", async () => {
+    const res = await modernCall(makeApp(), "stopTest", { sessionId: "abc" }, "tbo_at_write");
+    expect(res.status).toBe(200);
+    expect(res.body.result.isError).toBeFalsy();
+    expect(api.stopTest).toHaveBeenCalled();
+  });
+
+  it("tells a Viewer about their role as a complete tool result", async () => {
+    const app = makeApp();
+    const res = await modernCall(app, "stopTest", { sessionId: "abc" }, "tbo_at_viewer");
+    expect(res.status).toBe(200);
+    expect(res.body.result).toMatchObject({ resultType: "complete", isError: true });
+    expect(res.body.result.content[0].text).toContain("Viewer");
+    // The 2025 answer is the same result without the 2026-only field.
+    const legacy = await post(app, call("stopTest", { sessionId: "abc" }), "tbo_at_viewer");
+    expect(legacy.status).toBe(200);
+    expect(legacy.body.result.resultType).toBeUndefined();
+    expect(legacy.body.result.content).toEqual(res.body.result.content);
+    expect(api.stopTest).not.toHaveBeenCalled();
+  });
+
+  it("reports invalid arguments and unknown tools as tool errors", async () => {
+    const bad = await modernCall(makeApp(), "getTests", { count: "many" }, "tbo_at_read");
+    expect(bad.status).toBe(200);
+    expect(bad.body.result.isError).toBe(true);
+    const unknown = await modernCall(makeApp(), "tb_login", {}, "tbo_at_read");
+    expect(unknown.status).toBe(200);
+    expect(unknown.body.result.isError).toBe(true);
+  });
+
+  it("serves the live-view panel resource", async () => {
+    const list = await modern(makeApp(), "resources/list");
+    expect(list.status).toBe(200);
+    expect(list.body.result.resources).toHaveLength(1);
+  });
+
+  it("counts tool calls against the rate limit", async () => {
+    const app = makeApp({ rateLimiter: new RateLimiter(1, 60_000) });
+    expect((await modernCall(app, "getTests", {}, "tbo_at_read")).status).toBe(200);
+    const limited = await modernCall(app, "getTests", {}, "tbo_at_read");
+    expect(limited.status).toBe(429);
+    expect(limited.headers["retry-after"]).toBe("30");
+  });
+
+  it("names the revisions it serves when asked for an unknown one", async () => {
+    const res = await modern(makeApp(), "tools/list", {}, undefined, "2099-01-01");
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe(-32022);
+    expect(res.body.error.data.supported).toContain(REVISION);
+  });
+
+  it("refuses a request whose headers disagree with its body", async () => {
+    const res = await request(makeApp())
+      .post("/mcp")
+      .set("Host", HOST)
+      .set("Accept", "application/json, text/event-stream")
+      .set("Content-Type", "application/json")
+      .set("MCP-Protocol-Version", REVISION)
+      .set("Mcp-Method", "tools/list")
+      .set("Mcp-Name", "getTests")
+      .send(rpc("tools/call", { name: "getBrowsers", arguments: {}, _meta: envelope() }));
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe(-32020);
+  });
+
+  it("still refuses a foreign Host and a foreign Origin", async () => {
+    const app = makeApp();
+    const host = await request(app)
+      .post("/mcp")
+      .set("Host", "evil.example")
+      .send(rpc("server/discover", { _meta: envelope() }));
+    expect(host.status).toBe(421);
+    const origin = await modern(app, "server/discover").set("Origin", "https://evil.example");
+    expect(origin.status).toBe(403);
+  });
+});
+
 describe("Introspector", () => {
   it("caches results for 60 s by token digest and fails closed on errors", async () => {
     let now = 0;

@@ -996,6 +996,10 @@ The bundle is unsigned. To sign for distribution, run `mcpb sign --self-signed` 
 process, such as claude.ai and ChatGPT. It is what will run at `https://mcp.testingbot.com/mcp`;
 stdio mode is unchanged.
 
+Both modes serve two generations of the protocol from the same tool definitions: clients
+that open with an `initialize` handshake (revisions up to 2025-11-25) and clients on the
+2026-07-28 revision, which send no handshake. The client picks; nothing needs configuring.
+
 To work on it locally, `npm run sandbox` starts the hosted server with a development
 OAuth server, a fake hub (real Chrome, simulated apps) and a live inspector, and prints how to
 connect Claude Code, Codex, VS Code, Cursor or the MCP Inspector. See

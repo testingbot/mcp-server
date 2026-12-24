@@ -1,12 +1,8 @@
-import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import {
-  CallToolRequestSchema,
-  ErrorCode,
-  ListResourcesRequestSchema,
-  McpError,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+  Server as McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
+} from "@modelcontextprotocol/server";
 import { createRequire } from "module";
 import { TestingBotConfig } from "../lib/types.js";
 import { toolInputSchema } from "../lib/tool-schema.js";
@@ -150,7 +146,7 @@ export function listHostedTools(
 
 // One MCP server per HTTP request (stateless mode). `onToolCall` lets the HTTP
 // layer log and time each call.
-export function createHostedMcpServer(opts: {
+export interface HostedMcpServerOptions {
   api: any;
   config: TestingBotConfig;
   policies: Record<string, HostedToolPolicy>;
@@ -164,7 +160,9 @@ export function createHostedMcpServer(opts: {
     args: Record<string, any>,
     result: any
   ) => void;
-}): McpServer {
+}
+
+export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
   const tools = buildHostedTools(
     opts.api,
     opts.config,
@@ -178,21 +176,24 @@ export function createHostedMcpServer(opts: {
   );
 
   // The live-view panel (MCP Apps); public like tools/list, it holds no data.
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+  server.setRequestHandler("resources/list", async () => ({
     resources: [panelResource()],
   }));
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler("resources/read", async (request) => {
     if (request.params.uri !== LIVE_VIEW_PANEL_URI) {
-      throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${request.params.uri}`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Unknown resource: ${request.params.uri}`
+      );
     }
     return panelResourceContents();
   });
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  server.setRequestHandler("tools/list", async () => ({
     tools: listHostedTools(tools, opts.policies),
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/call", async (request) => {
     const name = request.params.name;
     const tool = tools[name];
     if (!tool) return errorResult(`Tool not available on the hosted server: ${name}`);

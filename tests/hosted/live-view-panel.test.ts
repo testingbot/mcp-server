@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { SessionRegistry, addSessionTools } from "../../src/hosted/session-tools.js";
 import { createHostedMcpServer } from "../../src/hosted/hosted-server.js";
 import { hostedToolPolicies } from "../../src/hosted/tool-policy.js";
