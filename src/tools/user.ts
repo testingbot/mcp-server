@@ -10,7 +10,9 @@ export default function addUserTools(server: any, testingBotApi: any, config: Te
 
   tools.getUserInfo = server.tool(
     "getUserInfo",
-    `Show your own TestingBot account: name, email, company, plan, testing time left (seconds available) and concurrency limits for VMs and mobile devices. Read-only. Use it to check credentials work and whether enough minutes are left before starting tests.${hosted ? "" : " For other team members use getUsersInTeam; for team-wide concurrency use getTeam."}`,
+    hosted
+      ? "Show the connected TestingBot account: name, plan, testing time left (seconds available) and concurrency limits for VMs and mobile devices. Read-only. Use it to check which account is connected and whether enough minutes are left before starting tests."
+      : "Show your own TestingBot account: name, email, company, plan, testing time left (seconds available) and concurrency limits for VMs and mobile devices. Read-only. Use it to check credentials work and whether enough minutes are left before starting tests. For other team members use getUsersInTeam; for team-wide concurrency use getTeam.",
     {},
     async () => {
       try {
@@ -28,13 +30,15 @@ export default function addUserTools(server: any, testingBotApi: any, config: Te
         if (name) {
           formattedOutput += `- **Name**: ${name}\n`;
         }
-        if (userInfo.email) {
+        // The hosted server returns only what its description promises: chat
+        // directories ask for no more personal data than the task needs.
+        if (userInfo.email && !hosted) {
           formattedOutput += `- **Email**: ${userInfo.email}\n`;
         }
-        if (userInfo.company) {
+        if (userInfo.company && !hosted) {
           formattedOutput += `- **Company**: ${userInfo.company}\n`;
         }
-        if (userInfo.country) {
+        if (userInfo.country && !hosted) {
           formattedOutput += `- **Country**: ${userInfo.country}\n`;
         }
         if (userInfo.plan !== undefined) {

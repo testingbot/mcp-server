@@ -16,6 +16,7 @@ import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy
 //   POST /mcp      stateless Streamable HTTP, JSON responses only (no
 //                  Mcp-Session-Id, no SSE). GET/DELETE /mcp answer 405.
 //   GET  /.well-known/oauth-protected-resource[/mcp]   RFC 9728 metadata
+//   GET  /.well-known/openai-apps-challenge   the token, when one is configured
 //   GET  /healthz
 //
 // Auth runs BEFORE the SDK: Claude only starts sign-in on a transport-level
@@ -34,6 +35,8 @@ export interface HostedAppOptions {
   introspector: Pick<Introspector, "introspect">;
   allowedHosts: string[]; // Host header allowlist (DNS rebinding)
   documentationUrl?: string;
+  // The token OpenAI's plugin dashboard issues to prove we own this domain.
+  openaiAppsChallenge?: string;
   rateLimiter?: RateLimiter;
   // Per client IP, before any token work: unauthenticated floods and random
   // bearers must not turn into introspection calls.
@@ -193,6 +196,16 @@ export function createHostedApp(opts: HostedAppOptions): Express {
   };
   app.get("/.well-known/oauth-protected-resource", prm);
   app.get(`/.well-known/oauth-protected-resource${new URL(opts.resourceUrl).pathname}`, prm);
+
+  // OpenAI plugin directory, domain verification: exactly the token as plain
+  // text. Without a token the path stays a 404.
+  const challenge = opts.openaiAppsChallenge?.trim();
+  if (challenge) {
+    app.get("/.well-known/openai-apps-challenge", (_req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.type("text/plain").send(challenge);
+    });
+  }
 
   const mcpPath = new URL(opts.resourceUrl).pathname || "/mcp";
 

@@ -211,7 +211,18 @@ describe("hosted MCP HTTP app", () => {
     );
     expect(res.status).toBe(200);
     expect(res.body.result.isError).toBe(true);
-    expect(res.body.result.content[0].text).toContain("not available on the hosted server");
+    expect(res.body.result.content[0].text).toContain("unknown argument `flowsPath`");
+  });
+
+  it("serves OpenAI's domain-verification token only when one is configured", async () => {
+    const get = (app: any) =>
+      request(app).get("/.well-known/openai-apps-challenge").set("Host", HOST);
+    const res = await get(makeApp({ openaiAppsChallenge: " tok-123\n" }));
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toMatch(/^text\/plain/);
+    expect(res.text).toBe("tok-123");
+    expect((await get(makeApp())).status).toBe(404);
+    expect((await get(makeApp({ openaiAppsChallenge: "" }))).status).toBe(404);
   });
 
   it("caps tool execution time", async () => {

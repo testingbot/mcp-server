@@ -107,10 +107,13 @@ export function buildHostedTools(
   // read from the server's own disk.
   if (tools.uploadMaestroFlows) {
     const inner = tools.uploadMaestroFlows.handler;
+    // Advertise only what hosted accepts; a flowsPath sent anyway is refused.
+    const { flowsPath: _local, flows, ...schema } = tools.uploadMaestroFlows.schema;
     tools.uploadMaestroFlows = {
       ...tools.uploadMaestroFlows,
       description:
         "Upload Maestro flow YAML files for a project as inline content (fileName + content). Replaces any previously uploaded flows for the project.",
+      schema: { ...schema, flows: flows.unwrap().describe("The flow files, as inline content") },
       handler: async (args: any) => {
         if (args?.flowsPath) {
           return errorResult(

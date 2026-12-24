@@ -67,10 +67,16 @@ const CSP = {
     frame_domains: [LIVE_VIEW_FRAME_ORIGIN],
     connect_domains: [],
     resource_domains: [],
+    // Where the "Open in dashboard" button goes (window.openai.openExternal).
+    redirect_domains: [LIVE_VIEW_FRAME_ORIGIN],
   },
+  // OpenAI requires the app's domain on a plugin with UI. Only the ChatGPT
+  // alias is set: _meta.ui.domain is host-specific, and Claude expects its own
+  // format there.
+  "openai/widgetDomain": LIVE_VIEW_FRAME_ORIGIN,
   "openai/widgetPrefersBorder": true,
   "openai/widgetDescription":
-    "A live picture of the TestingBot session. The user can watch it here; do not describe the panel again.",
+    "A live picture of the running TestingBot session, which the user can watch here.",
 };
 
 export function panelResourceContents() {

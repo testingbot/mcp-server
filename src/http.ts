@@ -27,6 +27,8 @@ import { Introspector } from "./hosted/introspection.js";
 //   OAUTH_TOKEN_URL        token endpoint for the exchange (default: OAUTH_INTROSPECT_URL with /token)
 //   MCP_USAGE_URL          where usage numbers go (default: OAUTH_INTROSPECT_URL with /mcp_usage);
 //                          MCP_USAGE_DISABLED=1 turns them off
+//   OPENAI_APPS_CHALLENGE  domain-verification token from OpenAI's plugin dashboard, served at
+//                          /.well-known/openai-apps-challenge (404 when unset)
 export async function startHttp(argv: string[] = process.argv): Promise<void> {
   const portIdx = argv.indexOf("--port");
   const port = Number(portIdx >= 0 ? argv[portIdx + 1] : (process.env.PORT ?? 3100));
@@ -79,6 +81,7 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
       .map((h) => h.trim())
       .filter(Boolean),
     documentationUrl: "https://testingbot.com/support/ai/mcp/remote",
+    openaiAppsChallenge: process.env.OPENAI_APPS_CHALLENGE,
     devHubBasicAuth: process.env.MCP_DEV_HUB_BASIC_AUTH,
     allowedOrigins: [
       ...DEFAULT_ALLOWED_ORIGINS,

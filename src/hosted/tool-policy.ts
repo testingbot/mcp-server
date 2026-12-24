@@ -63,14 +63,17 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   // updateTest overwrites a test's name and pass/fail status.
   updateTest: write("Update a test", { destructive: true, idempotent: true }),
   stopTest: write("Stop a test", { destructive: true, idempotent: true }),
-  takeScreenshot: write("Take screenshots"),
+  // Opens whatever URL it is given.
+  takeScreenshot: write("Take screenshots", { openWorld: true }),
   uploadRemoteFile: write("Store an app from a URL", { openWorld: true }),
-  runMaestroTest: write("Run Maestro flows"),
+  // Runs drive an app that talks to its own backends, and can install
+  // companion apps from any http(s) URL.
+  runMaestroTest: write("Run Maestro flows", { openWorld: true }),
   cancelMaestroRun: write("Cancel a Maestro run", { destructive: true, idempotent: true }),
-  retryMaestroRun: write("Retry a Maestro run"),
+  retryMaestroRun: write("Retry a Maestro run", { openWorld: true }),
   // Replaces the project's previously uploaded flows.
   uploadMaestroFlows: write("Upload Maestro flows (inline)", { destructive: true }),
-  runAppAutomateTest: write("Run Espresso/XCUITest"),
+  runAppAutomateTest: write("Run Espresso/XCUITest", { openWorld: true }),
 
   // Interactive WebDriver/Appium sessions (session-tools.ts). Looking at a
   // session is a read; anything that starts it or acts on the device is a write.
