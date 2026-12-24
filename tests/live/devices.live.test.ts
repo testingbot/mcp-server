@@ -10,12 +10,15 @@
 // single phone that needs ~10 minutes of cleanup after a session (TB-1479),
 // so the app case picks a currently free iPhone other than Safari's model. Only cases named in TB_LIVE_ONLY run when it is set
 // (comma list of: desktop, android-browser, android-login, android-app, ios-browser, ios-app).
+// TB_LIVE_PROTOCOL=2026-07-28 makes the client speak that revision; without it
+// the client does the initialize handshake (2025-11-25).
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createHostedApp } from "../../src/hosted/http-app.js";
 import { SessionRegistry } from "../../src/hosted/session-tools.js";
+import { hostedToolPolicies } from "../../src/hosted/tool-policy.js";
 import { fencedValue, handleOf, imageOf, textOf } from "../harness/harness.js";
 
 const live = process.env.TB_LIVE === "1" && !!process.env.TB_KEY && !!process.env.TB_SECRET;
@@ -45,11 +48,18 @@ beforeAll(async () => {
       }),
     },
     allowedHosts: ["localhost"],
+    // The cases read pages with executeScript, which production offers only
+    // with MCP_HOSTED_EXECUTE_SCRIPT=1.
+    policies: hostedToolPolicies({ ...process.env, MCP_HOSTED_EXECUTE_SCRIPT: "1" }),
     devHubBasicAuth: `${process.env.TB_KEY}:${process.env.TB_SECRET}`,
     sessionRegistry: new SessionRegistry({ hubUrl: process.env.TB_HUB_URL, startWaitMs: 40_000 }),
   });
   server.on("request", app);
-  client = new Client({ name: "live", version: "1" });
+  const pin = process.env.TB_LIVE_PROTOCOL;
+  client = new Client(
+    { name: "live", version: "1" },
+    pin ? { versionNegotiation: { mode: { pin } } } : {}
+  );
   await client.connect(
     new StreamableHTTPClientTransport(new URL(resourceUrl), {
       requestInit: { headers: { Authorization: "Bearer live-dev" } },
