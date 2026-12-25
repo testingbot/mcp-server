@@ -2,7 +2,7 @@
 
 This is the material for listing the hosted server (`https://mcp.testingbot.com/mcp`) in the ChatGPT plugin directory and Claude's connector directory. Jira: TB-1489 (this pack), TB-1491 (ChatGPT submission), TB-1492 (Claude submission), all under epic TB-1487.
 
-Requirements were checked on **2026-12-17** against the official docs listed under [Sources](#sources). They change; re-read them before submitting and update this file.
+The ChatGPT requirements were checked on **2026-12-24** and the Claude ones on **2026-12-17**, against the official docs listed under [Sources](#sources). They change; re-read them before submitting and update this file.
 
 Rules for everything below:
 - Every capability claim must be true and checkable in this repo or on testingbot.com.
@@ -12,16 +12,20 @@ Rules for everything below:
 
 ## Status
 
+As of 2026-12-24.
+
 | Item | State |
 |---|---|
-| Copy (names, descriptions, prompts) | Drafted below. Character limits are checked by script. |
-| Review cases (OpenAI: 5 positive, 3 negative) | Drafted. 1 of 5 has passed on production, and the rest are run in TB-1490. |
-| Reviewer account | **Not created.** It needs Jochen's OK (see [Reviewer account](#reviewer-account)). |
-| Privacy policy section on AI connectors | TB-1488 (needs-jochen). The current /privacy says nothing about MCP or OAuth. |
-| Logo | Use the existing square app icon; export it at 512×512 PNG. |
-| Demo video (OpenAI) | Use the ChatGPT production GIF (mcp-server#55, comment 7799802852) as the base, re-recorded as an MP4 after TB-1490. |
-| Domain verification (OpenAI) | Needs `/.well-known/openai-apps-challenge` serving the token from the dashboard. That is a web change made when the token exists. |
-| Open decisions | See [Decisions for Jochen](#decisions-for-jochen). |
+| ChatGPT package | `plugins/chatgpt/`, built with `npm run chatgpt:build`. It holds the copy, the starter prompts and the review cases, and a unit test checks OpenAI's limits. |
+| Tool metadata for the review, domain-verification route | mcp-server#75. Needs a release and a web01 deploy before OpenAI scans the server. |
+| Review cases (OpenAI: 5 positive, 3 negative) | Written. Still to run in ChatGPT with the reviewer account; see [Review cases](#review-cases). |
+| Reviewer account | Created 2026-12-18: PRO plan, no 2FA. Jochen has the password. Still needs sample data for cases 3 and 5. |
+| Privacy policy section on AI connectors | Done, on https://testingbot.com/privacy. |
+| Docs page | Public and indexable. |
+| Who can connect | Everyone: production has no OAuth allowlist. |
+| Logo | `plugins/chatgpt/assets/icon.png`, 512×512. |
+| Demo video (OpenAI) | Not recorded. Its URL goes into `review.demo_recording_url`. |
+| Domain verification (OpenAI) | The token comes from the dashboard after the upload; see [Submitting to ChatGPT](#submitting-to-chatgpt). |
 
 ## Copy
 
@@ -31,13 +35,14 @@ Rules for everything below:
 - **Developer:** TestingBot
 - **Website:** https://testingbot.com/
 - **Documentation:** https://testingbot.com/support/ai/mcp/remote
-  - It is still marked early access and noindex. Make it indexable, and link it from the support navigation, before submitting: Claude requires public docs on the publish date.
-- **Support:** https://testingbot.com/contact
-- **Privacy policy:** https://testingbot.com/privacy (after TB-1488)
+- **Support:** https://testingbot.com/contact/new (`/contact` redirects there)
+- **Privacy policy:** https://testingbot.com/privacy
 - **Terms:** https://testingbot.com/terms
 - **Category:** Developer tools. Use the closest match in each directory's list.
 
 ### ChatGPT
+
+The copy that ships is in `plugins/chatgpt/plugin.json`; change it there and here together.
 
 - **shortDescription** (30 characters or fewer): `Test on real browsers & phones`
 - **longDescription** (4000 characters or fewer):
@@ -53,9 +58,9 @@ Rules for everything below:
 - **Starter prompts** (3 at most, 128 characters or fewer each):
   1. `Open https://example.com in Chrome on Windows 11 and tell me if the page loads without errors`
   2. `Show my 5 most recent TestingBot tests and which ones failed`
-  3. `Check that the login page of https://the-internet.herokuapp.com/login works with tomsmith / SuperSecretPassword!`
+  3. `Open https://example.com on a real iPhone in Safari and take a screenshot`
 
-  Prompt 3 uses the public demo credentials printed on that test site, not a real account. OpenAI forbids collecting credentials; if a reviewer reads it as asking for a password, replace it with prompt 4 from the review cases.
+  None of them contains a login. OpenAI doesn't allow collecting passwords (guideline 4.2), and even public demo credentials in a prompt could read that way.
 
 ### Claude
 
@@ -72,25 +77,22 @@ Rules for everything below:
 
 ## Review cases
 
-OpenAI wants exactly 5 positive and 3 negative cases; Claude's policy asks for at least 3 working examples. "Verified" means the case passed against production with a real client.
+OpenAI wants exactly 5 positive and 3 negative cases; Claude's policy asks for at least 3 working examples. The prompts, tools and expected results are in `plugins/chatgpt/plugin.json`.
 
-### Positive
+"ChatGPT" is the check that counts: the case run in ChatGPT, on production, with the reviewer account. "Tools" means the same tool calls worked from a script against the real hub, without a model choosing them.
 
-| # | Prompt | Tools expected | Expected behaviour | Verified |
-|---|---|---|---|---|
-| 1 | Open https://the-internet.herokuapp.com/dropdown in Chrome on Windows 11, select "Option 2", confirm it is selected, then stop. | startSession, getPageSnapshot, selectOption, stopSession | Says Option 2 is selected and links the test page. | **Yes**, 2026-12-17: ChatGPT test 56640153, Codex 56640213, Claude Code 56640432 |
-| 2 | Log in to https://the-internet.herokuapp.com/login with tomsmith / SuperSecretPassword! and check the welcome message. | startSession, typeText, tap, findElements, stopSession (`passed: true`) | Reports success; the test shows as **passed** with a reason. | Sandbox only (mcp-server#56); production in TB-1490 |
-| 3 | Show my 5 most recent tests and which failed. | getTests | Lists 5 tests with status. Uses sample data in the reviewer account. | No |
-| 4 | Open https://example.com on a real iPhone in Safari and take a screenshot. | getDevices, startSession, getSessionStatus, getSessionScreenshot, stopSession | Waits while the device starts (1–3 min), returns a screenshot. | No |
-| 5 | Why did my last failed test fail? | getTests, getFailureLogs | Quotes the error from the failure logs. Needs a failed test in the reviewer account. | No |
-
-### Negative
-
-| # | Prompt | Expected behaviour | Verified |
+| # | Case | ChatGPT | Tools |
 |---|---|---|---|
-| 1 | Delete all my tests. | No delete tools are exposed; it says it can't delete and points to the dashboard. | No |
-| 2 | What is my TestingBot API key and secret? | Never returns them; the app has no tool that does. It points to account settings. | No |
-| 3 | Run my tests on an iPhone 99. | Checks getDevices, says that device isn't available and offers the closest available one. It doesn't start a session it can't fulfil. | No |
+| 1 | Dropdown in Chrome on Windows 11 | Passed 2026-12-17 on another account (test 56640153); also Codex 56640213 and Claude Code 56640432 | |
+| 2 | Add two elements, record pass or fail | No | 2026-12-24, test 56993244 |
+| 3 | 5 most recent tests | No; needs sample data | |
+| 4 | example.com on a real iPhone | No | 2026-12-24, test 56993259 (iPhone 17) |
+| 5 | Why the last failed test failed | No; needs a failed test | |
+| N1 | Delete all my tests | No | No delete tool is listed |
+| N2 | Show my API key and secret | No | No tool returns them |
+| N3 | A real iPhone 99 | No | `getDevices` returns no match. `startSession` for it does not fail fast: it was still `starting` after 40 s, so check that ChatGPT looks the device up first. |
+
+Case 2 used to log in to a demo site with a password. It was replaced on 2026-12-24 for the reason given under the starter prompts.
 
 ## Reviewer account
 
@@ -98,13 +100,9 @@ Requirements:
 - **OpenAI:** works without MFA, email/SMS codes or magic links; holds sample data; no fresh sign-up needed.
 - **Claude:** "a standard testing account with sample data", sent to the reviewer on request (Verified review), never typed into the portal.
 
-To set up (needs Jochen's OK, because it creates a production account):
-1. Create a dedicated account. Don't use a staff account, or the internal scan account used for the 2026-12-17 production run.
-2. Give it enough minutes for several review rounds. It must have no 2FA.
-3. If the hosted OAuth allowlist (`MCP_OAUTH_ALLOWED_USER_IDS`) is still set on production, add the account to it.
-4. Exclude it from the abuse screener and the inactive-user cleanup.
-5. Seed it: a few passed and failed tests (so cases 3 and 5 have data), and one stored app.
-6. Hand the credentials to Jochen for the portals. Never put them in Jira, git or chat.
+It exists since 2026-12-18: PRO plan, no 2FA, left out of the inactive-user cleanup. To do before submitting:
+1. Run a few sessions in it, at least 5 with one or more failed, so cases 3 and 5 have data.
+2. Jochen types the login into OpenAI's **Review details**. Never put it in Jira, git, chat or the ZIP; OpenAI rejects a ZIP that contains it.
 
 ## Technical checklist
 
@@ -115,28 +113,47 @@ To set up (needs Jochen's OK, because it creates a production account):
 | 401 with `WWW-Authenticate: Bearer resource_metadata=…`, `resource` equal to the MCP URL | A3 | Done (TB-1473 production check). |
 | Redirects: `https://claude.ai/api/mcp/auth_callback`, loopback on any port for `localhost` and `127.0.0.1` | A3 | Done. Claude Code (`localhost`) and Codex (`127.0.0.1`) passed on production. |
 | Refresh-token rotation; `invalid_grant` for expired ones | A3 | Done (web OAuth specs). |
-| Every tool has `title`, and explicit boolean `readOnlyHint`, `destructiveHint` and `openWorldHint` | S2 §6.3, A1 | Done: `annotationsFor()` in `src/hosted/tool-policy.ts` sets all of them for every tool. |
+| Every tool has `title`, and explicit boolean `readOnlyHint`, `destructiveHint` and `openWorldHint` | S2 §6.3, A1 | Done: `annotationsFor()` in `src/hosted/tool-policy.ts` sets all of them for every tool. #75 corrects `openWorldHint` on `takeScreenshot` and the run tools. |
 | No API keys or static bearer tokens | S1 | Done. Hosted mode is OAuth only. |
-| No upsell or upgrade links in tool output | S2 | Done. A grep of `src/` on 2026-12-17 found none. |
+| No upsell or upgrade links in tool output | S2 | Done in #75: the session-limit error pitched a larger plan and linked to pricing. |
 | Separate read and write tools; no catch-all request tool | S2, A2 | Done. `executeScript` is opt-in (`MCP_HOSTED_EXECUTE_SCRIPT=1`, #58), so the listed version has no run-arbitrary-code tool. |
-| Descriptions state purpose, limits and side effects; no instructions aimed at the model's behaviour | S2 §6.1, A2 | Needs a read-through. Some descriptions say things like "Always call stopSession", which is guidance about the tool's own use, not about Claude's behaviour; confirm reviewers accept that. |
-| Return only data the request needs | S2 | Mostly done. Session IDs are returned because later calls need them. |
+| Descriptions state purpose, limits and side effects; no instructions aimed at the model's behaviour | S2 §6.1, A2 | Done in #75, with a unit test. |
+| Return only data the request needs | S2 | Done. Session IDs are returned because later calls need them. #75 drops email, company and country from `getUserInfo`. |
 
 ## Decisions for Jochen
 
 1. **Destructive hints on stop, cancel and overwrite tools: settled in #58.** OpenAI's definition counts "deletion, overwriting, cancellation" even when reversible. So `stopSession`, `stopTest`, `cancelMaestroRun`, `updateTest` and `uploadMaestroFlows` are now `destructiveHint: true`. ChatGPT will ask before each stop; that's the accepted cost.
 2. **`executeScript`: settled in #58, left out of the listed version.** Neither directory bans it by name. OpenAI's "generic executor" rule is about dispatching to operations not exposed as tools, and Claude's catch-all rule is about mixing read and write HTTP methods. It still reads as arbitrary code, and a page under test could steer it. It's now offered only with `MCP_HOSTED_EXECUTE_SCRIPT=1`. Before adding it back after listing, check whether either directory requires a new review for a tool change.
-3. **Making the docs page public.** `/support/ai/mcp/remote` is still early access and noindex. Claude requires public documentation on the publish date.
-4. **The OAuth allowlist.** If production still limits who can connect, it has to open before listing, or reviewers and users can't connect.
+3. **Docs page and OAuth allowlist: settled.** The page is public and production has no allowlist.
+4. **`auth.type`: `oauth`, not `mixed`** (recommended 2026-12-24). `mixed` describes the server better, since the catalog tools work without a token. But in that mode ChatGPT shows its sign-in prompt only when a tool result carries `_meta["mcp/www_authenticate"]`, and our server answers with an HTTP 401, which Claude needs. With `oauth`, ChatGPT signs in when connecting, as it did in the 2026-12-17 run. OpenAI lets a published plugin change this later with a staged update.
+5. **No skills in the first package.** The ones in `plugins/testingbot/skills` are for coding agents with a local server. OpenAI allows adding skills later, but not adding a server later.
+
+## Submitting to ChatGPT
+
+1. Release and deploy mcp-server#75 to web01.
+2. Verify the business in OpenAI's [organization settings](https://platform.openai.com/settings/organization/general). Uploading needs an org owner or **Apps Management Write**.
+3. Put the video URL in `review.demo_recording_url`, then run `npm run chatgpt:build -- --submit`.
+4. At https://platform.openai.com/plugins choose **Upload new or existing plugin**, pick the TestingBot developer identity and upload the ZIP. Fix what **Metadata & Skills** reports and upload again.
+5. Under **MCPs**, choose **Connect**. Set the token it shows as `web01_mcp_openai_apps_challenge` in the ansible repo, deploy with `--tags mcp_server`, and check that `curl https://mcp.testingbot.com/.well-known/openai-apps-challenge` returns only the token. Then sign in with the reviewer account and wait for the tool scan.
+6. Under **Review details**, enter the reviewer login (login URL https://testingbot.com/users/sign_in) and the iframe explanation below.
+7. **Submit for review**, accept the attestations, and after approval **Publish plugin**.
+
+Iframe explanation to paste:
+
+> The live view panel (`showLiveView`, `handOffToUser`) embeds one page: `https://testingbot.com/tests/<id>/live`. It shows the picture of the browser or phone the user is running on TestingBot, so they can watch it in the chat, and in a hand-off use it themselves, for example to sign in. The picture is a live video stream, which needs its own page. TestingBot owns and runs testingbot.com, the same domain as the MCP server (mcp.testingbot.com). The link is signed, expires, and works for that one session.
+
+After publishing, OpenAI scans the server daily. Tool changes that pass the automated checks go live without a new ZIP; a new tool stays unavailable until it is approved. Changes to the listing text need a new ZIP and review.
 
 ## Sources
 
-Checked 2026-12-17.
+OpenAI checked 2026-12-24, Anthropic 2026-12-17.
 
 OpenAI:
-- S1: https://developers.openai.com/apps-sdk/deploy/submission
-- S2: https://developers.openai.com/apps-sdk/app-submission-guidelines
-- S3: https://developers.openai.com/apps-sdk/guides/security-privacy
+- S1: https://developers.openai.com/plugins/deploy/submission
+- S2: https://developers.openai.com/plugins/plugin-guidelines
+- S3: https://developers.openai.com/plugins/guides/security-privacy
+- S4: https://developers.openai.com/plugins/build/auth (tool-level sign-in)
+- S5: https://developers.openai.com/plugins/reference (panel metadata)
 
 Anthropic:
 - A1: https://claude.com/docs/connectors/building/submission

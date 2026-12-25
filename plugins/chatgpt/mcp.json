@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "testingbot": {
+      "type": "streamable-http",
+      "url": "https://mcp.testingbot.com/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://testingbot.com/oauth/authorize",
+            "tokenUrl": "https://testingbot.com/oauth/token",
+            "client": {
+              "mode": "cimd"
+            },
+            "resource": "https://mcp.testingbot.com/mcp",
+            "baseScopes": [
+              "mcp:read",
+              "mcp:write",
+              "offline_access"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

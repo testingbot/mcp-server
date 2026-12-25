@@ -36,3 +36,4 @@ coverage/
 /zed/target/
 evals/results/
 test-results/
+/releases/
