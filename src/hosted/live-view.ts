@@ -155,7 +155,7 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
     showLiveView: {
       name: "showLiveView",
       description:
-        "Show the running session live in the chat, for the user to watch (view-only; clients without app panels get a dashboard link). Call it once after startSession when the user wants to follow along, not after every step.",
+        "Show the running session live in the chat, for the user to watch (view-only; clients without app panels get a dashboard link). The panel keeps updating, so one call per session is enough.",
       schema: { sessionId: ctx.sessionIdArg },
       handler: async (args: any) => {
         const { e } = await ctx.ready(args.sessionId);
@@ -177,7 +177,7 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
     handOffToUser: {
       name: "handOffToUser",
       description:
-        "Hand the session to the signed-in person for a step you must not or cannot do: signing in, a CAPTCHA, a 2FA code, a payment, a consent screen. Never ask for passwords, codes or card numbers in the chat. action 'start' returns a dashboard link and steps to pass on to the person; your actions are refused until you call it again with action 'resume', after they say they are done (screenshots and reading the screen keep working meanwhile).",
+        "Hand the session to the signed-in person for a step only they should do: signing in, a CAPTCHA, a 2FA code, a payment, a consent screen. They type passwords, codes and card numbers on the device itself, so none of it passes through the chat. action 'start' returns a dashboard link and the steps for the person, and pauses the tools that act on the session (screenshots and reading the screen keep working); action 'resume', once the person is done, gives control back.",
       schema: {
         sessionId: ctx.sessionIdArg,
         action: z.enum(["start", "resume"]),

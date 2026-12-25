@@ -112,10 +112,10 @@ describe("session length", () => {
     expect(Math.max(...saved)).toBe((100 * 60 + 120) * 1000);
   });
 
-  it("the description says sessions bill until stopped", () => {
+  it("the description says sessions use minutes until stopped", () => {
     const d = (addSessionTools(new SessionRegistry({ hubUrl: "https://h" }), null) as any)
       .startSession.description;
-    expect(d).toMatch(/Bills minutes until stopped; ends after 15 idle minutes or maxMinutes/);
+    expect(d).toMatch(/minutes until stopSession ends it, or after 15 idle minutes or maxMinutes/);
   });
 });
 

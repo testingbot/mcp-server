@@ -921,7 +921,7 @@ export function addSessionTools(
       "Start a TestingBot session to drive step by step: a desktop browser, or a mobile browser or app on a real or emulated Android/iOS device. " +
       "Real devices take 1-3 min: while 'starting', call getSessionStatus. " +
       "Then use getSessionScreenshot after every action, getSessionElements or findElements to target elements, tap, typeText, swipe, pressButton, openUrl. " +
-      `Bills minutes until stopped; ends after ${IDLE_MIN} idle minutes or maxMinutes. Always call stopSession.`,
+      `Uses the account's minutes until stopSession ends it, or after ${IDLE_MIN} idle minutes or maxMinutes.`,
     schema: {
       platform: z
         .string()
@@ -1027,7 +1027,7 @@ export function addSessionTools(
       if (full) {
         return fail(
           fromPlan
-            ? `The user's plan runs ${limit} ${physical ? "real device" : "browser or emulator"} session${limit === 1 ? "" : "s"} at a time, and ${limit === 1 ? "one is" : "that many are"} already open through this connector. Stop one with stopSession first. A larger plan or minute pack runs more: https://testingbot.com/pricing`
+            ? `The user's plan runs ${limit} ${physical ? "real device" : "browser or emulator"} session${limit === 1 ? "" : "s"} at a time, and ${limit === 1 ? "one is" : "that many are"} already open through this connector. Stop one with stopSession first.`
             : `You already have ${limit} sessions open through this connector. Stop one with stopSession first.`
         );
       }

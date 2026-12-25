@@ -233,6 +233,10 @@ describe("the panel over MCP", () => {
       prefersBorder: true,
     });
     expect(c._meta["openai/widgetCSP"].frame_domains).toEqual(["https://testingbot.com"]);
+    // The dashboard button (openExternal) needs its destination declared.
+    expect(c._meta["openai/widgetCSP"].redirect_domains).toEqual(["https://testingbot.com"]);
+    // OpenAI refuses a plugin with UI that names no domain.
+    expect(c._meta["openai/widgetDomain"]).toBe("https://testingbot.com");
     await expect(client.readResource({ uri: "ui://testingbot/other.html" })).rejects.toThrow(
       /Unknown resource/
     );
