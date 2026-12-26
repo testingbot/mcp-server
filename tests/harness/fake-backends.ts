@@ -11,6 +11,7 @@ export interface FakeToken {
   client_id?: string;
   exp?: number; // seconds
   active?: boolean;
+  tb_user_role?: string; // e.g. "viewer"
 }
 
 async function listen(server: http.Server) {
@@ -102,6 +103,7 @@ export async function startFakeAuthz(secret: string, expectedHost: string) {
               client_id: t.client_id ?? "tbc_test",
               exp: t.exp ?? now + 3600,
               token_type: "Bearer",
+              ...(t.tb_user_role && { tb_user_role: t.tb_user_role }),
             }
           : { active: false }
       )

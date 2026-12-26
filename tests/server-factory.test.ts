@@ -235,11 +235,11 @@ describe("TestingBotMcpServer.instructions", () => {
   });
 
   it("sends the instructions to the client on initialize", async () => {
-    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
-    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { Client } = await import("@modelcontextprotocol/client");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/server");
     const server = new TestingBotMcpServer({}, { "testingbot-key": "", "testingbot-secret": "" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await (server as any).server.connect(serverTransport);
+    await server.createServer().connect(serverTransport);
     const client = new Client({ name: "test", version: "1" });
     await client.connect(clientTransport);
     expect(client.getInstructions()).toContain("call tb_login");
