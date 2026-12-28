@@ -248,6 +248,50 @@ so `startTunnel` doesn't work in it: to test `localhost`, run the npm package
 instead, or start a [TestingBot Tunnel](https://testingbot.com/support/tunnel) on
 your machine and pass its identifier to the tools.
 
+### Choosing which tools to offer
+
+By default the server offers every tool. Two settings narrow that down, which
+keeps the tool list short for the model and lets you rule out changes:
+
+| Setting | Environment variable | Command-line flag |
+|---|---|---|
+| Only some toolsets | `TESTINGBOT_TOOLSETS=tests,catalog` | `--toolsets=tests,catalog` |
+| Read-only mode | `TESTINGBOT_READ_ONLY=1` | `--read-only` |
+
+```json
+{
+  "mcpServers": {
+    "testingbot": {
+      "command": "npx",
+      "args": ["-y", "@testingbot/mcp-server", "--toolsets=tests,catalog", "--read-only"]
+    }
+  }
+}
+```
+
+Toolsets:
+
+| Toolset | Tools |
+|---|---|
+| `account` | Account, team members and sub-accounts |
+| `catalog` | Browsers and devices that can be tested on |
+| `tests` | Test results, builds, logs and AI failure analysis |
+| `storage` | Uploaded apps and files |
+| `screenshots` | Cross-browser screenshots |
+| `live` | Live (manual) sessions |
+| `visual` | Visual testing review |
+| `accessibility` | Accessibility scans |
+| `tunnels` | Tunnels to localhost and private sites |
+| `project` | Reading and setting up the local test project |
+| `app-automate` | Maestro, Espresso and XCUITest runs |
+| `cdp` | Chrome DevTools Protocol sessions |
+| `automation` | Driving a remote browser or device step by step (`tb_*` and Appium tools) |
+
+Read-only mode offers only the tools that read: nothing is started, changed or
+deleted. `tb_login` is always offered. An unknown toolset name stops the server
+at startup with the list of valid names. Leaving out `automation` also skips
+starting the bundled Appium process, so the server starts faster.
+
 ## 🤖 Let an AI Agent Drive a Remote Browser or Device
 
 This server already includes the automation tools from [`@testingbot/automation-mcp`](https://github.com/testingbot/automation-mcp) — installing this package gives the agent the ability to **actually drive** a remote browser or real mobile device on TestingBot's grid, not just manage resources.

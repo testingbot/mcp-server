@@ -10,6 +10,7 @@ import { TestingBotConfig } from "./lib/types.js";
 import logger from "./lib/logger.js";
 import { TOOL_ANNOTATIONS } from "./lib/tool-annotations.js";
 import { SERVER_ICONS, SERVER_WEBSITE } from "./lib/constants.js";
+import { NO_FILTER, whyFiltered, type ToolFilter, type Toolset } from "./lib/toolsets.js";
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -53,10 +54,14 @@ export class TestingBotMcpServer {
   private config: TestingBotConfig;
   private automation: AutomationHandle | null = null;
   private closing = false;
+  private filter: ToolFilter;
+  // Tool name -> the toolset it was registered under.
+  private toolsetOf = new Map<string, Toolset>();
 
-  constructor(testingBotApi: any, config: TestingBotConfig) {
+  constructor(testingBotApi: any, config: TestingBotConfig, filter: ToolFilter = NO_FILTER) {
     this.testingBotApi = testingBotApi;
     this.config = config;
+    this.filter = filter;
 
     this.registerLocalTools();
   }
@@ -156,7 +161,7 @@ export class TestingBotMcpServer {
   }> {
     // Hidden tools are deprecated aliases: still callable, no longer listed.
     return Object.values(this.tools)
-      .filter((tool: any) => !tool.hidden)
+      .filter((tool: any) => !tool.hidden && !this.filtered(tool))
       .map((tool: any) => ({
         name: tool.name,
         description: tool.description,
@@ -169,6 +174,21 @@ export class TestingBotMcpServer {
       }));
   }
 
+  // Why the tool filter (toolsets, read-only mode) leaves a tool out, or null.
+  private filtered(tool: any): string | null {
+    const annotations = tool.annotations ?? TOOL_ANNOTATIONS[tool.name];
+    return whyFiltered(
+      this.filter,
+      tool.name,
+      this.toolsetOf.get(tool.name),
+      annotations?.readOnlyHint
+    );
+  }
+
+  private wantsAutomation(): boolean {
+    return !this.filter.toolsets || this.filter.toolsets.has("automation");
+  }
+
   // Dispatch a single tool call, applying the degraded-mode credential gate.
   // Extracted from the request handler so the gate is unit-testable.
   public async handleToolCall(toolName: string, toolArgs: any): Promise<any> {
@@ -176,6 +196,8 @@ export class TestingBotMcpServer {
     if (!tool) {
       throw new Error(`Tool not found: ${toolName}`);
     }
+    const filtered = this.filtered(tool);
+    if (filtered) return { content: [{ type: "text", text: filtered }], isError: true };
 
     // Degraded mode: with no credentials yet, every tool except the device-auth
     // flow reports how to authenticate instead of failing with an opaque API
@@ -229,7 +251,7 @@ export class TestingBotMcpServer {
   // now-valid credentials and tell the client the tool list changed. Best-effort:
   // failures here must not break the login that just succeeded.
   public async reinitializeAfterLogin(): Promise<void> {
-    if (this.closing) return;
+    if (this.closing || !this.wantsAutomation()) return;
     try {
       // Spawn the new automation handle into a local FIRST so this.automation is
       // never null mid-flight (which would let a concurrent close() skip shutting
@@ -245,7 +267,7 @@ export class TestingBotMcpServer {
       }
 
       this.automation = next;
-      Object.assign(this.tools, next.tools);
+      this.addTools(next.tools, "automation");
       if (previous) await previous.shutdown();
 
       for (const server of this.servers) {
@@ -265,31 +287,30 @@ export class TestingBotMcpServer {
   }
 
   private registerLocalTools() {
-    const toolAdders = [
-      addAuthTools,
-      addBrowserTools,
-      addTestTools,
-      addBuildTools,
-      addStorageTools,
-      addScreenshotTools,
-      addUserTools,
-      addLiveTools,
-      addTeamTools,
-      addCdpTools,
-      addTunnelTools,
-      addLogTools,
-      addVisualTools,
-      addAccessibilityTools,
-      addAiAnalysisTools,
-      addProjectTools,
-      addMaestroTools,
-      addAppAutomateTools,
+    const toolAdders: Array<[Toolset, (...args: any[]) => Record<string, any>]> = [
+      ["account", addAuthTools],
+      ["catalog", addBrowserTools],
+      ["tests", addTestTools],
+      ["tests", addBuildTools],
+      ["storage", addStorageTools],
+      ["screenshots", addScreenshotTools],
+      ["account", addUserTools],
+      ["live", addLiveTools],
+      ["account", addTeamTools],
+      ["cdp", addCdpTools],
+      ["tunnels", addTunnelTools],
+      ["tests", addLogTools],
+      ["visual", addVisualTools],
+      ["accessibility", addAccessibilityTools],
+      ["tests", addAiAnalysisTools],
+      ["project", addProjectTools],
+      ["app-automate", addMaestroTools],
+      ["app-automate", addAppAutomateTools],
     ];
 
-    toolAdders.forEach((adder) => {
-      const addedTools = adder(this, this.testingBotApi, this.config);
-      Object.assign(this.tools, addedTools);
-    });
+    for (const [toolset, adder] of toolAdders) {
+      this.addTools(adder(this, this.testingBotApi, this.config), toolset);
+    }
 
     logger.info({ toolCount: Object.keys(this.tools).length }, "Local tools registered");
   }
@@ -301,9 +322,17 @@ export class TestingBotMcpServer {
    * client requests its first tools/list.
    */
   private async registerAutomationTools() {
+    // With the automation toolset off there is nothing to proxy, so the
+    // appium-mcp child process is never started.
+    if (!this.wantsAutomation()) return;
     this.automation = await addAutomationTools(this, this.testingBotApi, this.config);
-    Object.assign(this.tools, this.automation.tools);
+    this.addTools(this.automation.tools, "automation");
     logger.info({ toolCount: Object.keys(this.tools).length }, "All tools registered");
+  }
+
+  private addTools(tools: Record<string, any>, toolset: Toolset) {
+    Object.assign(this.tools, tools);
+    for (const tool of Object.values(tools)) this.toolsetOf.set(tool.name, toolset);
   }
 
   public tool(
