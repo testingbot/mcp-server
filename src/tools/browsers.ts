@@ -268,6 +268,7 @@ export default function addBrowserTools(server: any, testingBotApi: any, config:
             content: [
               { type: "text", text: JSON.stringify(devices, null, 2).slice(0, MAX_LIST_CHARS) },
             ],
+            structuredContent: { total: 0, devices: [] },
           };
         }
         const name = args.deviceName?.trim().toLowerCase();
@@ -290,12 +291,39 @@ export default function addBrowserTools(server: any, testingBotApi: any, config:
         text += lines.length
           ? capLines(lines, MAX_LIST_CHARS, "Narrow with platform, deviceName or availableOnly.")
           : "No device matches these filters.";
-        return { content: [{ type: "text", text }] };
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            total: devices.length,
+            devices: shown.map((d: any) => ({
+              id: String(d.id),
+              name: String(d.name ?? ""),
+              platform: os(d),
+              version: String(d.version ?? ""),
+              available: Boolean(d.available),
+            })),
+          },
+        };
       } catch (error) {
         return handleMCPError("getDevices", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getDevices.outputSchema = {
+    total: z.number().describe("Number of real devices before filtering."),
+    devices: z
+      .array(
+        z.object({
+          id: z.string().describe("Device ID, as used in capabilities."),
+          name: z.string(),
+          platform: z.string().describe("Android or iOS."),
+          version: z.string().describe("OS version."),
+          available: z.boolean().describe("Free right now."),
+        })
+      )
+      .describe("The devices that match the filters."),
+  };
 
   return tools;
 }

@@ -128,3 +128,44 @@ describe.each(ERAS)("stdio server, protocol era %s", (_label, options, era) => {
     expect((server as any).servers.size).toBe(0);
   });
 });
+
+// Progress notifications reach the client in both eras, and only when asked for.
+describe.each(ERAS)("stdio tool progress, %s", (_label, options) => {
+  it("sends progress for a call that asks for it, and none otherwise", async () => {
+    const api = { getUserInfo: vi.fn().mockResolvedValue({}) };
+    const server = new TestingBotMcpServer(api, {
+      "testingbot-key": "k",
+      "testingbot-secret": "s",
+    });
+    server.tools.slowEcho = server.tool(
+      "slowEcho",
+      "Reports progress",
+      {},
+      async (_args, extra) => {
+        await extra!.progress({ progress: 1, total: 2, message: "half" });
+        await extra!.progress({ progress: 2, total: 2, message: "done" });
+        return { content: [{ type: "text", text: "ok" }] };
+      }
+    );
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    server.serve(serverSide);
+    const client = new Client({ name: "t", version: "1" }, options);
+    await client.connect(clientSide);
+
+    const seen: any[] = [];
+    const withProgress: any = await client.callTool(
+      { name: "slowEcho", arguments: {} },
+      { onprogress: (p) => seen.push(p) }
+    );
+    expect(withProgress.content[0].text).toBe("ok");
+    expect(seen).toEqual([
+      { progress: 1, total: 2, message: "half" },
+      { progress: 2, total: 2, message: "done" },
+    ]);
+
+    const without: any = await client.callTool({ name: "slowEcho", arguments: {} });
+    expect(without.content[0].text).toBe("ok");
+    expect(seen).toHaveLength(2);
+    await server.close();
+  });
+});

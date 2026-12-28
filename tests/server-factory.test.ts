@@ -185,7 +185,7 @@ describe("TestingBotMcpServer.handleToolCall (degraded-mode credential gate)", (
 
     await server.handleToolCall("list", { offset: "20" });
 
-    expect(handler).toHaveBeenCalledWith({ limit: 10, offset: 20 });
+    expect(handler).toHaveBeenCalledWith({ limit: 10, offset: 20 }, undefined);
   });
 
   it("keeps hidden (deprecated alias) tools callable but out of tools/list", async () => {

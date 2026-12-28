@@ -1036,7 +1036,7 @@ The bundle is unsigned. To sign for distribution, run `mcpb sign --self-signed` 
 ## Hosted mode (`--http`, early access)
 
 `testingbot-mcp-server --http --port 3100` runs the server as a remote MCP endpoint
-(Streamable HTTP, stateless, JSON responses only) for clients that cannot start a local
+(Streamable HTTP, stateless; JSON responses, with a stream only for a session start that asked for progress) for clients that cannot start a local
 process, such as claude.ai and ChatGPT. It is what will run at `https://mcp.testingbot.com/mcp`;
 stdio mode is unchanged.
 

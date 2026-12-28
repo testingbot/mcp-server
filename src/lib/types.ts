@@ -96,3 +96,22 @@ export interface StorageFile {
   thumb?: string | null;
   created_at: string;
 }
+
+// What a tool handler gets besides its arguments. Both are optional to use:
+// `progress` does nothing unless the client asked for progress on this call,
+// and `signal` aborts when the client cancels the call or disconnects.
+export interface ToolCallExtra {
+  progress: (update: { progress: number; total?: number; message?: string }) => Promise<void>;
+  signal: AbortSignal;
+  // Present when the client supports the MCP Tasks extension. The tool
+  // answers at once with a task the client polls, and `work` runs after the
+  // call has returned; what `work` resolves to becomes the task's result.
+  asTask?: (work: (task: TaskWork) => Promise<any>) => Promise<any>;
+}
+
+export interface TaskWork {
+  // A short note the client sees while it polls.
+  status: (message: string) => Promise<void>;
+  // Aborts when the client cancels the task.
+  signal: AbortSignal;
+}
