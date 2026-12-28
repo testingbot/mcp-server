@@ -55,9 +55,10 @@ jobs:
 
       - name: Verify version matches tag
         if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '')
+        env:
+          TAG_RAW: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           PKG_VERSION="$(node -p "require('./package.json').version")"
-          TAG_RAW="${{ github.event.inputs.tag || github.ref_name }}"
           TAG_VERSION="${TAG_RAW#v}"
           if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
             echo "::error::package.json version ($PKG_VERSION) does not match tag ($TAG_VERSION)"

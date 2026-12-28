@@ -29,7 +29,7 @@ jobs:
       # Trusted Publishing requires npm CLI >= 11.5.1; the version bundled with
       # Node can be older, so upgrade explicitly.
       - name: Ensure npm supports trusted publishing
-        run: npm install -g npm@11.5.1
+        run: npm install -g npm@latest
 
       # --allow-git=all: recent npm blocks transitive git dependencies by
       # default, and appium-mcp (via automation-mcp) pins applesign's fs-walk
