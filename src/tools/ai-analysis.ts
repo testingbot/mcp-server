@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TestingBotConfig } from "../lib/types.js";
+import { TestingBotConfig, ToolCallExtra } from "../lib/types.js";
 import { handleMCPError, sanitizeSessionId, sleep } from "../lib/utils.js";
 import logger from "../lib/logger.js";
 import { fenceUntrusted } from "../lib/untrusted.js";
@@ -140,7 +140,10 @@ export default function addAiAnalysisTools(
           "How long to wait for the analysis to finish (default 90, 0 = return immediately)."
         ),
     },
-    async (args: { sessionId: string; force?: boolean; waitSeconds?: number }) => {
+    async (
+      args: { sessionId: string; force?: boolean; waitSeconds?: number },
+      extra?: ToolCallExtra
+    ) => {
       try {
         const id = requireTestId(args.sessionId);
         logger.info({ sessionId: id, force: args.force }, "Starting AI failure analysis");
@@ -151,11 +154,21 @@ export default function addAiAnalysisTools(
           data: args.force ? { force: true } : {},
         });
 
-        const deadline = Date.now() + (args.waitSeconds ?? 90) * 1000;
+        const waitSeconds = args.waitSeconds ?? 90;
+        const started = Date.now();
+        const deadline = started + waitSeconds * 1000;
         while (
           (analysis.status === "pending" || analysis.status === "running") &&
           Date.now() < deadline
         ) {
+          // The client cancelled the call. The analysis keeps running on
+          // TestingBot; stop waiting for it here.
+          if (extra?.signal.aborted) break;
+          await extra?.progress({
+            progress: Math.min(waitSeconds, Math.round((Date.now() - started) / 1000)),
+            total: waitSeconds,
+            message: `AI analysis ${analysis.status}`,
+          });
           await sleep(POLL_INTERVAL_MS);
           analysis = await readAnalysis(testingBotApi, id);
         }

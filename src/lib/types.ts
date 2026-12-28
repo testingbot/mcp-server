@@ -96,3 +96,11 @@ export interface StorageFile {
   thumb?: string | null;
   created_at: string;
 }
+
+// What a tool handler gets besides its arguments. Both are optional to use:
+// `progress` does nothing unless the client asked for progress on this call,
+// and `signal` aborts when the client cancels the call or disconnects.
+export interface ToolCallExtra {
+  progress: (update: { progress: number; total?: number; message?: string }) => Promise<void>;
+  signal: AbortSignal;
+}

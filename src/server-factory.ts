@@ -6,7 +6,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { getPrompt, listPrompts } from "./prompts.js";
 import { RESOURCE_TEMPLATES, STATIC_RESOURCES, readResource } from "./resources.js";
-import { TestingBotConfig } from "./lib/types.js";
+import { TestingBotConfig, ToolCallExtra } from "./lib/types.js";
 import logger from "./lib/logger.js";
 import { TOOL_ANNOTATIONS } from "./lib/tool-annotations.js";
 import { SERVER_ICONS, SERVER_WEBSITE } from "./lib/constants.js";
@@ -107,13 +107,30 @@ export class TestingBotMcpServer {
     });
 
     // Handle tools/call request
-    server.setRequestHandler("tools/call", async (request) => {
+    server.setRequestHandler("tools/call", async (request, ctx) => {
       const toolName = request.params.name;
       const toolArgs = request.params.arguments || {};
 
       logger.info({ tool: toolName, args: toolArgs }, "Tool called");
 
-      return this.handleToolCall(toolName, toolArgs);
+      // Progress goes out only when the client put a progressToken on the call.
+      const progressToken = ctx.mcpReq._meta?.progressToken;
+      const extra: ToolCallExtra = {
+        signal: ctx.mcpReq.signal,
+        progress: async (update) => {
+          if (progressToken === undefined) return;
+          try {
+            await ctx.mcpReq.notify({
+              method: "notifications/progress",
+              params: { progressToken, ...update },
+            });
+          } catch {
+            // The client went away; the tool result will say so if it matters.
+          }
+        },
+      };
+
+      return this.handleToolCall(toolName, toolArgs, extra);
     });
 
     server.setRequestHandler("prompts/list", async () => ({
@@ -157,6 +174,7 @@ export class TestingBotMcpServer {
     name: string;
     description: string;
     inputSchema: any;
+    outputSchema?: any;
     annotations?: ToolAnnotations;
   }> {
     // Hidden tools are deprecated aliases: still callable, no longer listed.
@@ -166,6 +184,8 @@ export class TestingBotMcpServer {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema ?? toolInputSchema(tool.schema),
+        // Tools that also return structuredContent say what shape it has.
+        ...(tool.outputSchema ? { outputSchema: toolInputSchema(tool.outputSchema) } : {}),
         // Automation tools (tb_*, appium) carry their own; local ones come from
         // TOOL_ANNOTATIONS.
         ...((tool.annotations ?? TOOL_ANNOTATIONS[tool.name])
@@ -191,7 +211,11 @@ export class TestingBotMcpServer {
 
   // Dispatch a single tool call, applying the degraded-mode credential gate.
   // Extracted from the request handler so the gate is unit-testable.
-  public async handleToolCall(toolName: string, toolArgs: any): Promise<any> {
+  public async handleToolCall(
+    toolName: string,
+    toolArgs: any,
+    extra?: ToolCallExtra
+  ): Promise<any> {
     const tool = this.tools[toolName];
     if (!tool) {
       throw new Error(`Tool not found: ${toolName}`);
@@ -222,7 +246,7 @@ export class TestingBotMcpServer {
     if (tool.inputSchema) return tool.handler(toolArgs);
     const parsed = parseToolArgs(tool.schema, toolArgs);
     if (!parsed.success) return invalidArgsResult(toolName, parsed.message);
-    return tool.handler(parsed.data);
+    return tool.handler(parsed.data, extra);
   }
 
   // Sent to the client on initialize. When the server starts without
@@ -339,7 +363,7 @@ export class TestingBotMcpServer {
     name: string,
     description: string,
     schema: any,
-    handler: (args: any) => Promise<any>
+    handler: (args: any, extra?: ToolCallExtra) => Promise<any>
   ) {
     const tool = {
       name,
