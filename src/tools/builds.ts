@@ -56,12 +56,35 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            offset,
+            limit,
+            builds: builds.map((build: any) => ({
+              id: String(build.id),
+              ...(build.name ? { name: String(build.name) } : {}),
+              tests: Number(build.tests) || 0,
+              ...(build.created_at ? { createdAt: String(build.created_at) } : {}),
+            })),
+          },
         };
       } catch (error) {
         return handleMCPError("getBuilds", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getBuilds.outputSchema = {
+    offset: z.number(),
+    limit: z.number(),
+    builds: z.array(
+      z.object({
+        id: z.string().describe("Build ID, for getTestsForBuild and deleteBuild."),
+        name: z.string().optional(),
+        tests: z.number().describe("Number of tests in the build."),
+        createdAt: z.string().optional(),
+      })
+    ),
+  };
 
   tools.getTestsForBuild = server.tool(
     "getTestsForBuild",

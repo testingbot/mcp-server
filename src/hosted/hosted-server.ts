@@ -49,6 +49,8 @@ type ToolDef = {
   name: string;
   description: string;
   schema: any;
+  // Zod shape of the structuredContent the tool returns, when it returns any.
+  outputSchema?: any;
   handler: (args: any) => Promise<any>;
 };
 
@@ -139,6 +141,7 @@ export function listHostedTools(
       title,
       description: t.description,
       inputSchema: toolInputSchema(t.schema),
+      ...(t.outputSchema ? { outputSchema: toolInputSchema(t.outputSchema) } : {}),
       annotations: { title, ...annotations },
       _meta: {
         securitySchemes: securitySchemesFor(policies[t.name]),
