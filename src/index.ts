@@ -12,6 +12,7 @@ import "./console-to-stderr.js";
 import { getConfig } from "./config.js";
 import { TestingBotMcpServer } from "./server-factory.js";
 import logger from "./lib/logger.js";
+import { parseToolFilter } from "./lib/toolsets.js";
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -35,7 +36,16 @@ async function main() {
     api_secret: config["testingbot-secret"],
   });
 
-  const mcpServer = new TestingBotMcpServer(testingBotApi, config);
+  // Throws on an unknown toolset name, before any client connects.
+  const filter = parseToolFilter();
+  if (filter.toolsets || filter.readOnly) {
+    logger.info(
+      { toolsets: filter.toolsets ? [...filter.toolsets] : "all", readOnly: filter.readOnly },
+      "Tool filter active"
+    );
+  }
+
+  const mcpServer = new TestingBotMcpServer(testingBotApi, config, filter);
 
   let shuttingDown = false;
   const shutdown = async (signal: string, exitCode = 0) => {
@@ -69,6 +79,9 @@ async function main() {
 }
 
 main().catch((error) => {
-  logger.error({ error }, "Failed to start server");
+  const message = error instanceof Error ? error.message : String(error);
+  logger.error({ error: message }, "Failed to start server");
+  // Also in plain text: MCP clients show the server's stderr when it exits.
+  console.error(`TestingBot MCP server failed to start: ${message}`);
   process.exit(1);
 });

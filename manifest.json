@@ -27,7 +27,9 @@
       ],
       "env": {
         "TESTINGBOT_KEY": "${user_config.testingbot-key}",
-        "TESTINGBOT_SECRET": "${user_config.testingbot-secret}"
+        "TESTINGBOT_SECRET": "${user_config.testingbot-secret}",
+        "TESTINGBOT_TOOLSETS": "${user_config.toolsets}",
+        "TESTINGBOT_READ_ONLY": "${user_config.read-only}"
       }
     }
   },
@@ -476,6 +478,19 @@
       "description": "Your TestingBot API secret, from https://testingbot.com/members/user/security. Leave empty to sign in from Claude with tb_login instead.",
       "required": false,
       "sensitive": true
+    },
+    "toolsets": {
+      "type": "string",
+      "title": "Toolsets",
+      "description": "Optional. Comma-separated groups of tools to offer, to keep the tool list short: account, catalog, tests, storage, screenshots, live, visual, accessibility, tunnels, project, app-automate, cdp, automation. Leave empty for all.",
+      "required": false
+    },
+    "read-only": {
+      "type": "boolean",
+      "title": "Read-only mode",
+      "description": "Only offer tools that read (test results, logs, builds, devices). Nothing is started, changed or deleted.",
+      "required": false,
+      "default": false
     }
   }
 }
