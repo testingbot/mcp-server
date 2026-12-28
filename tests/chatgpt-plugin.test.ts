@@ -56,5 +56,11 @@ describe("ChatGPT directory package", () => {
     expect(
       check(edit(plugin, (p) => (openai(p).interface.logo = "./assets/none.png")))
     ).toContainEqual(expect.stringContaining("not in the package"));
+    expect(
+      check(edit(plugin, (p) => (openai(p).interface.logo = "./../icon.png")))
+    ).toContainEqual(expect.stringContaining("./assets/<name>.png"));
+    expect(
+      check(edit(plugin, (p) => (openai(p).interface.composerIcon = "./assets/sub/icon.png")))
+    ).toContainEqual(expect.stringContaining("./assets/<name>.png"));
   });
 });

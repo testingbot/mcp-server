@@ -35,15 +35,15 @@
       "environmentVariables": [
         {
           "name": "TESTINGBOT_KEY",
-          "isRequired": true,
-          "isSecret": false,
-          "description": "TestingBot API key (also accepts TB_KEY or TESTINGBOT_USERNAME)"
+          "isRequired": false,
+          "isSecret": true,
+          "description": "Optional TestingBot API key (also accepts TB_KEY or TESTINGBOT_USERNAME). Leave blank to sign in via the tb_login tool."
         },
         {
           "name": "TESTINGBOT_SECRET",
-          "isRequired": true,
+          "isRequired": false,
           "isSecret": true,
-          "description": "TestingBot API secret (also accepts TB_SECRET or TESTINGBOT_ACCESS_KEY)"
+          "description": "Optional TestingBot API secret (also accepts TB_SECRET or TESTINGBOT_ACCESS_KEY). Leave blank to sign in via the tb_login tool."
         }
       ]
     }

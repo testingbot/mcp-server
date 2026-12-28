@@ -23,10 +23,12 @@ on:
         type: string
 
 permissions:
-  contents: write  # attaching release assets
+  contents: read
 
 jobs:
   build:
+    permissions:
+      contents: write  # attaching release assets
     # macOS chosen because appium-mcp pulls in appium-xcuitest-driver, which
     # has macOS-native bits. Building on Linux installs only the linux/no-op
     # variants; users on macOS would then be missing the iOS path. If you
@@ -45,11 +47,26 @@ jobs:
           cache: 'npm'
 
       - name: Install mcpb CLI
-        run: npm install -g @anthropic-ai/mcpb
+        run: npm install -g @anthropic-ai/mcpb@2
 
       - name: Install dependencies
         # --allow-git=all: recent npm blocks transitive git deps (fs-walk via appium-mcp)
         run: npm ci --allow-git=all
+
+      - name: Verify version matches tag
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '')
+        env:
+          TAG_RAW: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          TAG_VERSION="${TAG_RAW#v}"
+          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::package.json version ($PKG_VERSION) does not match tag ($TAG_VERSION)"
+            exit 1
+          fi
+
+      - name: Check manifest/server version sync
+        run: npm run version:check
 
       - name: Build .mcpb
         run: npm run mcpb

@@ -33,7 +33,7 @@ cp .env.example .env   # optional: fill in TESTINGBOT_KEY / TESTINGBOT_SECRET fo
 | `npm run lint:fix` | Auto-fix lint issues where possible. |
 | `npm run format` | Format source with Prettier (writes files). |
 | `npm run format:check` | Check formatting without writing — used by `build` + CI. |
-| `npm run build` | Full pipeline: `version:sync` → lint → `format:check` → test → `tsc`. |
+| `npm run build` | Full pipeline: `version:check` → lint → `format:check` → test → `tsc`. |
 | `npm run version:check` | CI gate that fails if `manifest.json` / `server.json` drift from `package.json`. |
 
 The `build` script is the contract for "ready to merge" — if it passes locally,

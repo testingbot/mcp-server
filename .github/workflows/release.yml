@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: read
-  # Required for npm Trusted Publishing (OIDC) — mints the short-lived token used
-  # to authenticate to the registry. No NPM_TOKEN secret needed.
-  id-token: write
 
 jobs:
   publish:
@@ -113,7 +110,9 @@ jobs:
           exit 1
 
       - name: Authenticate to MCP Registry
-        run: ./mcp-publisher login dns --domain testingbot.com --private-key "${{ secrets.MCP_PRIVATE_KEY }}"
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.MCP_PRIVATE_KEY }}
+        run: ./mcp-publisher login dns --domain testingbot.com --private-key "$MCP_PRIVATE_KEY"
 
       - name: Publish to MCP Registry
         run: ./mcp-publisher publish

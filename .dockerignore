@@ -17,3 +17,11 @@ skills
 .env
 .env.*
 CLAUDE.md
+plugins
+zed
+evals
+sandbox
+.claude-plugin
+.cursor-plugin
+icon.png
+README.md

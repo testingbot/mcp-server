@@ -26,7 +26,8 @@ describe("tools/list input schemas", () => {
   const tools = server.listTools();
   // strict: false so vendor keywords zod-to-json-schema never emits anyway are
   // not the point; compile() still throws on a structurally invalid schema.
-  const ajv = new Ajv({ strict: false });
+  const AjvCtor = (Ajv as any).default ?? Ajv;
+  const ajv = new AjvCtor({ strict: false });
 
   it("registers the local tools", () => {
     expect(tools.length).toBeGreaterThan(40);
