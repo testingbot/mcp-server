@@ -25,6 +25,7 @@ const ALIASES: Record<string, string[]> = {
 const norm = (s: string) => s.toLowerCase().replace(/[_-]/g, "");
 
 function distance(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 2) return Infinity;
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
   for (let i = 1; i <= a.length; i++)
@@ -38,7 +39,9 @@ function distance(a: string, b: string) {
 }
 
 export function suggest(unknown: string, known: string[]): string | undefined {
-  const alias = ALIASES[unknown]?.find((k) => known.includes(k));
+  const alias = Object.hasOwn(ALIASES, unknown)
+    ? ALIASES[unknown].find((k) => known.includes(k))
+    : undefined;
   if (alias) return alias;
   const n = norm(unknown);
   const exactish = known.find((k) => norm(k) === n || norm(k).includes(n) || n.includes(norm(k)));
@@ -74,7 +77,8 @@ export function checkToolArgs(
   for (const k of Object.keys(given)) {
     if (known.includes(k)) continue;
     const s = suggest(k, known);
-    problems.push(`unknown argument \`${k}\`${s ? ` (did you mean \`${s}\`?)` : ""}`);
+    const shown = k.length > 60 ? `${k.slice(0, 60)}…` : k;
+    problems.push(`unknown argument \`${shown}\`${s ? ` (did you mean \`${s}\`?)` : ""}`);
   }
   const parsed = parseToolArgs(shape, given);
   if (!parsed.success) problems.push(parsed.message);

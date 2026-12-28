@@ -99,8 +99,8 @@ export class TokenExchanger {
       );
     }
     const ttl = Math.max(0, Number(json.expires_in) || 0);
-    // Refresh 30 s early, and never cache a token with under 10 s left.
-    if (ttl > 10) {
+    // Refresh 30 s early, and never cache a token with under 10 s left after that buffer.
+    if (ttl > 40) {
       if (this.cache.size >= this.opts.maxEntries) {
         const now = this.opts.now();
         for (const [k, v] of this.cache) if (v.until <= now) this.cache.delete(k);

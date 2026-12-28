@@ -24,6 +24,8 @@ export function createBearerApi(token: string | null, apiBase: string = DEFAULT_
   api._send = (requestOptions: any, callback?: any) => {
     const opts = { ...requestOptions, headers: { ...(requestOptions.headers || {}) } };
     delete opts.auth;
+    delete opts.headers.Authorization;
+    delete opts.headers.authorization;
     if (token) opts.headers.Authorization = `Bearer ${token}`;
     if (
       typeof opts.url === "string" &&
