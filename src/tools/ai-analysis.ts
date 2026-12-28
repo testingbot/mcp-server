@@ -39,6 +39,11 @@ const NOT_ENABLED_HELP =
   "their consent to sending test logs to the AI provider. Until then, use getFailureLogs to read the logs directly.";
 
 const POLL_INTERVAL_MS = 3_000;
+// As a task (a client with the MCP Tasks extension) the call has already
+// returned, so the wait is not bound by the client's call timeout.
+const TASK_WAIT_MS = 10 * 60_000;
+
+const unfinished = (a: AiAnalysis) => a.status === "pending" || a.status === "running";
 
 const intArg = (min: number, max: number) =>
   z.union([z.number(), z.string().transform(Number)]).pipe(z.number().int().min(min).max(max));
@@ -124,7 +129,7 @@ export default function addAiAnalysisTools(
 
   tools.analyzeTestFailure = server.tool(
     "analyzeTestFailure",
-    "Explain why a test failed with TestingBot AI Insights. Starts an AI failure analysis of a finished test (or returns the existing one without extra cost) and waits for the result. The test's curated, secret-masked logs are sent to TestingBot's AI provider, so this requires the account owner to have enabled AI Analysis in Account Settings. Use getFailureLogs instead when you want the raw logs.",
+    "Explain why a test failed with TestingBot AI Insights. Starts an AI failure analysis of a finished test (or returns the existing one without extra cost) and waits for the result (clients that support MCP tasks get a task to poll instead of a blocked call). The test's curated, secret-masked logs are sent to TestingBot's AI provider, so this requires the account owner to have enabled AI Analysis in Account Settings. Use getFailureLogs instead when you want the raw logs.",
     {
       sessionId: z.string().min(1).describe("Session ID (or numeric test ID) of the test."),
       force: boolArg()
@@ -155,12 +160,25 @@ export default function addAiAnalysisTools(
         });
 
         const waitSeconds = args.waitSeconds ?? 90;
+
+        // The client supports tasks: answer now and keep waiting in the
+        // background, where the client polls and can cancel.
+        if (unfinished(analysis) && waitSeconds > 0 && extra?.asTask) {
+          return await extra.asTask(async (task) => {
+            let current = analysis;
+            const deadline = Date.now() + TASK_WAIT_MS;
+            while (unfinished(current) && Date.now() < deadline && !task.signal.aborted) {
+              await task.status(`AI analysis ${current.status}`);
+              await sleep(POLL_INTERVAL_MS);
+              current = await readAnalysis(testingBotApi, id);
+            }
+            return { content: [{ type: "text", text: formatAnalysis(current) }] };
+          });
+        }
+
         const started = Date.now();
         const deadline = started + waitSeconds * 1000;
-        while (
-          (analysis.status === "pending" || analysis.status === "running") &&
-          Date.now() < deadline
-        ) {
+        while (unfinished(analysis) && Date.now() < deadline) {
           // The client cancelled the call. The analysis keeps running on
           // TestingBot; stop waiting for it here.
           if (extra?.signal.aborted) break;

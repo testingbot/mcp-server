@@ -1,15 +1,21 @@
 import { serveStdio, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import {
   Server as McpServer,
+  McpServer as ExtensibleServer,
   type ToolAnnotations,
   type Transport,
 } from "@modelcontextprotocol/server";
 import { getPrompt, listPrompts } from "./prompts.js";
 import { RESOURCE_TEMPLATES, STATIC_RESOURCES, readResource } from "./resources.js";
-import { TestingBotConfig, ToolCallExtra } from "./lib/types.js";
+import { TaskWork, TestingBotConfig, ToolCallExtra } from "./lib/types.js";
 import logger from "./lib/logger.js";
 import { TOOL_ANNOTATIONS } from "./lib/tool-annotations.js";
 import { SERVER_ICONS, SERVER_WEBSITE } from "./lib/constants.js";
+import {
+  declaresTasksExtension,
+  InMemoryTaskStore,
+  TasksExtension,
+} from "@modelcontextprotocol/server/ext/tasks";
 import { NO_FILTER, whyFiltered, type ToolFilter, type Toolset } from "./lib/toolsets.js";
 import { createRequire } from "module";
 
@@ -55,6 +61,11 @@ export class TestingBotMcpServer {
   private automation: AutomationHandle | null = null;
   private closing = false;
   private filter: ToolFilter;
+  // MCP Tasks extension (2026-07-28 clients that declare it): a tool can
+  // answer with a task the client polls. The store lives here, not on a
+  // protocol instance, because a task outlives the request that made it.
+  private taskStore = new InMemoryTaskStore();
+  private tasks = new TasksExtension(this.taskStore, { defaultPollIntervalMs: 3_000 });
   // Tool name -> the toolset it was registered under.
   private toolsetOf = new Map<string, Toolset>();
 
@@ -70,7 +81,9 @@ export class TestingBotMcpServer {
   // The same definition serves 2025-era clients (initialize handshake) and
   // 2026-07-28 clients (per-request envelope).
   public createServer(): McpServer {
-    const server = new McpServer(
+    // The high-level class is only here to install the extension; the
+    // handlers below are set on its underlying protocol server.
+    const host = new ExtensibleServer(
       {
         name: packageJson.name || "testingbot-mcp-server",
         version: packageJson.version || "1.0.0",
@@ -90,8 +103,10 @@ export class TestingBotMcpServer {
           resources: {},
         },
         instructions: TestingBotMcpServer.instructions(this.hasCredentials()),
+        extensions: [this.tasks],
       }
     );
+    const server = host.server;
     this.setupHandlers(server);
     this.servers.add(server);
     server.onclose = () => {
@@ -128,6 +143,9 @@ export class TestingBotMcpServer {
             // The client went away; the tool result will say so if it matters.
           }
         },
+        ...(declaresTasksExtension(ctx)
+          ? { asTask: (work) => this.runAsTask(ctx, toolName, work) }
+          : {}),
       };
 
       return this.handleToolCall(toolName, toolArgs, extra);
@@ -192,6 +210,38 @@ export class TestingBotMcpServer {
           ? { annotations: tool.annotations ?? TOOL_ANNOTATIONS[tool.name] }
           : {}),
       }));
+  }
+
+  // Answer a tool call with a task and run `work` after the call returned.
+  // A failure of the work ends the task with the tool error a thrown
+  // exception would have produced.
+  private async runAsTask(
+    ctx: Parameters<TasksExtension["create"]>[0],
+    toolName: string,
+    work: (task: TaskWork) => Promise<any>
+  ) {
+    const task = await this.tasks.create(ctx, { ttlMs: 3_600_000, context: { tool: toolName } });
+    const handle = this.taskStore.handle(task.taskId);
+    logger.info({ tool: toolName, taskId: task.taskId }, "Tool call continues as a task");
+    void work({
+      signal: handle.signal,
+      // A status update on a task that was cancelled meanwhile is not an error.
+      status: (message) => handle.status(message).catch(() => undefined),
+    })
+      .then((result) => handle.complete(result))
+      .catch((error) =>
+        handle.complete({
+          content: [
+            {
+              type: "text",
+              text: `${toolName} failed: ${error instanceof Error ? error.message : String(error)}`,
+            },
+          ],
+          isError: true,
+        })
+      )
+      .catch(() => undefined);
+    return task;
   }
 
   // Why the tool filter (toolsets, read-only mode) leaves a tool out, or null.
@@ -440,6 +490,7 @@ export class TestingBotMcpServer {
     // Signal any in-flight reinitializeAfterLogin to abort before installing /
     // spawning a new automation child, so we don't leak an orphaned process.
     this.closing = true;
+    this.taskStore.close();
     try {
       // Close any live automation sessions first — they hold remote resources
       // (TestingBot minutes) that we want released before the MCP transport drops.
