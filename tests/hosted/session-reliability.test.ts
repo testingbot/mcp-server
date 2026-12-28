@@ -227,7 +227,11 @@ describe("hosted session reliability & store fixes", () => {
       } as unknown as Response;
     }) as unknown as typeof fetch;
 
-    const hub = new HubClient({ hubUrl: "https://hub.test/wd/hub", auth: { bearer: "t" }, fetchImpl });
+    const hub = new HubClient({
+      hubUrl: "https://hub.test/wd/hub",
+      auth: { bearer: "t" },
+      fetchImpl,
+    });
     await expect(hub.request("GET", "/status", undefined, 30)).rejects.toThrow(/did not answer/i);
   });
 
@@ -244,7 +248,13 @@ describe("hosted session reliability & store fixes", () => {
       if (path.endsWith("/execute/sync")) {
         const body = JSON.parse(String(init.body ?? "{}"));
         if (String(body.script).includes("__tbmcpSeq")) {
-          return json({ lines: [hugeLine], refs: [], truncated: false, title: "T", url: "https://a" });
+          return json({
+            lines: [hugeLine],
+            refs: [],
+            truncated: false,
+            title: "T",
+            url: "https://a",
+          });
         }
         return json(200);
       }
@@ -303,6 +313,9 @@ describe("hosted session reliability & store fixes", () => {
   it("PANEL_HTML preserves control mode on refresh, checks origin, and clears expiryTimer on teardown", () => {
     expect(PANEL_HTML).toContain('const isControl = data && data.mode === "control"');
     expect(PANEL_HTML).toContain('isControl ? "handOffToUser" : "showLiveView"');
+    // Refresh must not start a handoff: it uses the action that changes nothing.
+    expect(PANEL_HTML).toContain('{ sessionId, action: "refresh" }');
+    expect(PANEL_HTML).not.toContain('action: "start"');
     expect(PANEL_HTML).toContain("new URL(u).origin === ORIGIN");
     expect(PANEL_HTML).toMatch(/case "ui\/resource-teardown":[\s\S]*clearTimeout\(expiryTimer\)/);
   });

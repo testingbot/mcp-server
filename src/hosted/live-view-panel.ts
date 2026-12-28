@@ -225,7 +225,9 @@ export const PANEL_HTML = `<!doctype html>
     $("refresh").disabled = true;
     const isControl = data && data.mode === "control";
     const tool = isControl ? "handOffToUser" : "showLiveView";
-    const toolArgs = isControl ? { sessionId, action: "start" } : { sessionId };
+    // "refresh" renews the link without starting a handoff: the agent may
+    // have taken control back since this panel was drawn.
+    const toolArgs = isControl ? { sessionId, action: "refresh" } : { sessionId };
     try {
       fromResult(await rpc("tools/call", { name: tool, arguments: toolArgs }));
     } catch (e) {
