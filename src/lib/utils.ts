@@ -15,7 +15,7 @@ export function handleMCPError(
   toolName: string,
   error: unknown
 ): {
-  content: Array<{ type: string; text: string }>;
+  content: Array<{ type: "text"; text: string }>;
   isError: boolean;
 } {
   const errorMessage = formatError(error);
@@ -46,10 +46,30 @@ export function validateUrl(url: string): boolean {
   }
 }
 
+export function validateHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateIpv4(a: number, b: number): boolean {
+  return (
+    a === 10 ||
+    a === 127 ||
+    a === 0 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
 // True when a URL points somewhere TestingBot's cloud cannot reach directly:
 // localhost, loopback, private/link-local IPv4 ranges, IPv6 loopback/ULA/link-local,
-// mDNS/intranet-style suffixes and single-label hostnames. Such URLs only load
-// through a TestingBot Tunnel.
+// IPv4-mapped IPv6, mDNS/intranet-style suffixes and single-label hostnames.
 export function isPrivateUrl(url: string): boolean {
   let host: string;
   try {
@@ -57,27 +77,31 @@ export function isPrivateUrl(url: string): boolean {
   } catch {
     return false;
   }
-  host = host.replace(/^\[|\]$/g, "");
+  host = host.replace(/^\[|\]$/g, "").replace(/\.$/, "");
 
   if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (/\.(local|internal|lan|home|corp|intranet|test)$/.test(host)) return true;
 
   const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
+    return isPrivateIpv4(Number(v4[1]), Number(v4[2]));
   }
 
   if (host.includes(":")) {
-    return host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host);
+    if (host === "::" || host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)) {
+      return true;
+    }
+    // IPv4-mapped IPv6: Node normalizes `[::ffff:127.0.0.1]` to `::ffff:7f00:1`.
+    const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff);
+    }
+    const mappedDec = host.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (mappedDec) {
+      return isPrivateIpv4(Number(mappedDec[1]), Number(mappedDec[2]));
+    }
+    return false;
   }
 
   // Single-label names ("intranet", "devbox") only resolve on a local network.

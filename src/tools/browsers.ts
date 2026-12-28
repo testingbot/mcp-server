@@ -213,7 +213,13 @@ export default function addBrowserTools(server: any, testingBotApi: any, config:
         if (!Array.isArray(catalog)) {
           return {
             content: [
-              { type: "text", text: JSON.stringify(catalog, null, 2).slice(0, MAX_LIST_CHARS) },
+              {
+                type: "text",
+                text: (JSON.stringify(catalog, null, 2) ?? String(catalog)).slice(
+                  0,
+                  MAX_LIST_CHARS
+                ),
+              },
             ],
           };
         }
@@ -266,7 +272,13 @@ export default function addBrowserTools(server: any, testingBotApi: any, config:
         if (!Array.isArray(devices)) {
           return {
             content: [
-              { type: "text", text: JSON.stringify(devices, null, 2).slice(0, MAX_LIST_CHARS) },
+              {
+                type: "text",
+                text: (JSON.stringify(devices, null, 2) ?? String(devices)).slice(
+                  0,
+                  MAX_LIST_CHARS
+                ),
+              },
             ],
             structuredContent: { total: 0, devices: [] },
           };

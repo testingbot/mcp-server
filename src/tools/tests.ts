@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
 import { browserTool, isHosted } from "../lib/mode-text.js";
 import { handleMCPError, sanitizeSessionId } from "../lib/utils.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import logger from "../lib/logger.js";
 
 export default function addTestTools(server: any, testingBotApi: any, config: TestingBotConfig) {
@@ -189,11 +190,12 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
     "getTestDetails",
     `Show everything recorded for one test: name, status and status message, browser, platform and device, duration, build, extra data, and links to the video, screenshots, log files and test page. Read-only. Get \`sessionId\` from getTests, getTestsForBuild or a ${browserTool(config)} session. To read the log contents use getFailureLogs${hosted ? "" : "; for an explanation of a failure use analyzeTestFailure"}.`,
     {
-      sessionId: z.string().describe("The session ID of the test"),
+      sessionId: z.string().min(1).describe("The session ID of the test"),
     },
     async (args: { sessionId: string }) => {
       try {
         const sessionId = sanitizeSessionId(args.sessionId);
+        if (!sessionId) throw new Error("Session ID is empty after sanitization");
         logger.info({ sessionId }, "Fetching test details");
 
         const test = await testingBotApi.getTestDetails(sessionId);
@@ -216,7 +218,7 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
         }
 
         if (test.status_message) {
-          formattedOutput += `- **Status Message**: ${test.status_message}\n`;
+          formattedOutput += `- **Status Message**:\n${fenceUntrusted(String(test.status_message), "log")}\n`;
         }
 
         // Browser and platform
@@ -274,6 +276,9 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
           if (test.logs.vm) {
             formattedOutput += `- **VM Log**: ${test.logs.vm}\n`;
           }
+          if (test.logs.appium) {
+            formattedOutput += `- **Appium Log**: ${test.logs.appium}\n`;
+          }
         }
 
         // Build and metadata
@@ -281,25 +286,32 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
           formattedOutput += `\n- **Build**: ${test.build}\n`;
         }
         if (test.extra) {
-          formattedOutput += `- **Extra**: ${test.extra}\n`;
+          formattedOutput += `- **Extra**:\n${fenceUntrusted(typeof test.extra === "string" ? test.extra : JSON.stringify(test.extra), "log")}\n`;
         }
 
         // Test steps
         if (test.steps && Array.isArray(test.steps) && test.steps.length > 0) {
           formattedOutput += `\n### Test Steps (${test.steps.length} steps)\n`;
+          let stepsText = "";
           test.steps.forEach((step: any, index: number) => {
-            formattedOutput += `\n**Step ${index + 1}**: ${step.command}\n`;
+            stepsText += `\n**Step ${index + 1}**: ${step.command}\n`;
             if (step.arguments) {
-              formattedOutput += `- Arguments: ${step.arguments}\n`;
+              stepsText += `- Arguments: ${typeof step.arguments === "string" ? step.arguments : JSON.stringify(step.arguments)}\n`;
             }
-            if (step.response) {
-              const responseText = step.response.substring(0, 100);
-              formattedOutput += `- Response: ${responseText}${step.response.length > 100 ? "..." : ""}\n`;
+            if (step.response !== undefined && step.response !== null && step.response !== "") {
+              const rawResp =
+                typeof step.response === "string" ? step.response : JSON.stringify(step.response);
+              const responseText = rawResp.substring(0, 100);
+              stepsText += `- Response: ${responseText}${rawResp.length > 100 ? "..." : ""}\n`;
             }
             if (step.time) {
-              formattedOutput += `- Time: ${new Date(step.time).toISOString()}\n`;
+              const d = new Date(step.time);
+              if (!Number.isNaN(d.getTime())) {
+                stepsText += `- Time: ${d.toISOString()}\n`;
+              }
             }
           });
+          formattedOutput += `${fenceUntrusted(stepsText.trim(), "log")}\n`;
         }
 
         formattedOutput += `\n- **Test URL**: ${testUrl(test)}\n`;
@@ -341,6 +353,7 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
     }) => {
       try {
         const sessionId = sanitizeSessionId(args.sessionId);
+        if (!sessionId) throw new Error("Session ID is empty after sanitization");
         logger.info({ sessionId, updates: args }, "Updating test");
 
         const updateData: any = {};
@@ -369,11 +382,12 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
     "deleteTest",
     "Permanently delete one test and its video, logs and screenshots. This cannot be undone; only call it when the user asked to delete that test. Get `sessionId` from getTests. To end a test that is still running without deleting it use stopTest; to delete a whole build use deleteBuild. Returns a confirmation, or an error if no test has that ID.",
     {
-      sessionId: z.string().describe("The session ID of the test to delete"),
+      sessionId: z.string().min(1).describe("The session ID of the test to delete"),
     },
     async (args: { sessionId: string }) => {
       try {
         const sessionId = sanitizeSessionId(args.sessionId);
+        if (!sessionId) throw new Error("Session ID is empty after sanitization");
         logger.info({ sessionId }, "Deleting test");
 
         await testingBotApi.deleteTest(sessionId);
@@ -396,11 +410,12 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
     "stopTest",
     `End a test that is still running, immediately, as if the client had quit; the test is kept with its video and logs up to that point. Use it to stop a stuck or runaway session that is using minutes. Get \`sessionId\` from getTests (running tests)${hosted ? ". To end a session started with startSession, use stopSession" : " or tb_listSessions. To end a session this server opened, prefer tb_closeBrowser"}. Returns a confirmation.`,
     {
-      sessionId: z.string().describe("The session ID of the test to stop"),
+      sessionId: z.string().min(1).describe("The session ID of the test to stop"),
     },
     async (args: { sessionId: string }) => {
       try {
         const sessionId = sanitizeSessionId(args.sessionId);
+        if (!sessionId) throw new Error("Session ID is empty after sanitization");
         logger.info({ sessionId }, "Stopping test");
 
         await testingBotApi.stopTest(sessionId);

@@ -258,7 +258,8 @@ export class AppAutomateClient {
     );
     // 409 means the run already reached a terminal state — treat as success.
     if (!response.ok && response.status !== 409) {
-      throw new Error(`Cancel failed with HTTP ${response.status}: ${await response.text()}`);
+      const text = await response.text().catch(() => "");
+      throw new Error(`Cancel failed with HTTP ${response.status}: ${text.slice(0, 500)}`);
     }
   }
 
@@ -277,7 +278,11 @@ export class AppAutomateClient {
   }
 
   async findRunsByBuildName(buildName: string): Promise<{ data: MaestroRunSummary[] }> {
-    return this.requestJson("GET", `/maestro/runs/${encodeURIComponent(buildName)}`);
+    const trimmed = buildName.trim();
+    if (!trimmed || trimmed === "." || trimmed === "..") {
+      throw new Error("Invalid buildName");
+    }
+    return this.requestJson("GET", `/maestro/runs/${encodeURIComponent(trimmed)}`);
   }
 
   async getFlowResult(
@@ -378,13 +383,9 @@ export class AppAutomateClient {
     filePath: string,
     contentType: string
   ): Promise<{ id: number }> {
-    const buffer = await fs.promises.readFile(filePath);
+    const blob = await fs.openAsBlob(filePath, { type: contentType });
     const form = new FormData();
-    form.append(
-      "file",
-      new Blob([new Uint8Array(buffer)], { type: contentType }),
-      path.basename(filePath)
-    );
+    form.append("file", blob, path.basename(filePath));
     return this.submitForm(endpoint, form) as Promise<{ id: number }>;
   }
 
@@ -395,6 +396,10 @@ export class AppAutomateClient {
       body: form,
       signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`TestingBot API returned HTTP ${response.status}: ${text.slice(0, 500)}`);
+    }
     return this.parseResponse(response);
   }
 
@@ -432,9 +437,12 @@ export class AppAutomateClient {
     // Note: status endpoints also carry a `success` field meaning "all runs
     // passed" — only treat it as an error when an error payload accompanies it.
     if (result && result.success === false && (result.errors || result.error)) {
-      throw new Error(
-        result.errors?.join("\n") || result.error || "TestingBot API reported failure"
-      );
+      const errMsg = Array.isArray(result.errors)
+        ? result.errors.join("\n")
+        : typeof result.errors === "string"
+          ? result.errors
+          : undefined;
+      throw new Error(errMsg || result.error || "TestingBot API reported failure");
     }
     return result;
   }
