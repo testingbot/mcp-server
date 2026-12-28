@@ -1,5 +1,6 @@
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { sanitizeSessionId } from "./lib/utils.js";
+import { fenceUntrusted, readResponseTail } from "./lib/untrusted.js";
 
 // MCP resources (resources/list, resources/templates/list, resources/read):
 // read-only TestingBot data a client can attach to a conversation.
@@ -60,18 +61,22 @@ function json(uri: string, body: unknown): Contents {
   return { uri, mimeType: "application/json", text: JSON.stringify(body, null, 2) };
 }
 
-function cleanId(raw: string): string {
-  const id = sanitizeSessionId(decodeURIComponent(raw));
-  if (!id) throw new Error("Empty ID in resource URI");
+function cleanId(raw: string, uri: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw notFound("Malformed percent-encoding in resource URI", uri);
+  }
+  const id = sanitizeSessionId(decoded);
+  if (!id) throw notFound("Empty ID in resource URI", uri);
   return id;
 }
 
 async function fetchLogTail(url: string): Promise<string> {
   const response = await fetch(url, { signal: AbortSignal.timeout(LOG_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`HTTP ${response.status} fetching log`);
-  const text = await response.text();
-  if (text.length <= MAX_LOG_BYTES) return text;
-  return `… (truncated ${text.length - MAX_LOG_BYTES} bytes) …\n` + text.slice(-MAX_LOG_BYTES);
+  return readResponseTail(response, MAX_LOG_BYTES);
 }
 
 export async function readResource(
@@ -90,32 +95,38 @@ export async function readResource(
   const parts = [parsed.host, ...parsed.pathname.split("/").filter(Boolean)];
 
   if (parts[0] === "tests" && parts.length === 2) {
-    const test = await testingBotApi.getTestDetails(cleanId(parts[1]), {
+    const test = await testingBotApi.getTestDetails(cleanId(parts[1], uri), {
       skip_fields: "steps",
     });
     return { contents: [json(uri, test)] };
   }
 
   if (parts[0] === "tests" && parts.length === 4 && parts[2] === "logs") {
-    const id = cleanId(parts[1]);
+    const id = cleanId(parts[1], uri);
     const logType = parts[3];
     if (!LOG_TYPES.includes(logType)) {
-      throw new Error(`Unknown log type "${logType}". Use one of: ${LOG_TYPES.join(", ")}`);
+      throw notFound(`Unknown log type "${logType}". Use one of: ${LOG_TYPES.join(", ")}`, uri);
     }
     const test = await testingBotApi.getTestDetails(id);
     const url = test?.logs && typeof test.logs === "object" ? test.logs[logType] : undefined;
-    if (!url) throw new Error(`Test ${id} has no ${logType} log`);
-    return { contents: [{ uri, mimeType: "text/plain", text: await fetchLogTail(url) }] };
+    if (!url) throw notFound(`Test ${id} has no ${logType} log`, uri);
+    return {
+      contents: [
+        { uri, mimeType: "text/plain", text: fenceUntrusted(await fetchLogTail(url), "log") },
+      ],
+    };
   }
 
   if (parts[0] === "builds" && parts.length === 2) {
-    const tests = await testingBotApi.getTestsForBuild(cleanId(parts[1]));
+    const tests = await testingBotApi.getTestsForBuild(cleanId(parts[1], uri));
     return { contents: [json(uri, tests)] };
   }
 
   if (parts[0] === "insights" && parts[1] === "flaky-tests" && parts.length === 2) {
     const range = parsed.searchParams.get("time_range") || "30d";
-    if (!/^\d{1,3}[hdw]$/.test(range)) throw new Error("time_range must look like 24h, 7d or 4w");
+    if (!/^\d{1,3}[hdw]$/.test(range)) {
+      throw notFound("time_range must look like 24h, 7d or 4w", uri);
+    }
     const body = await testingBotApi.request({
       method: "GET",
       url: "/insights/test-cases",

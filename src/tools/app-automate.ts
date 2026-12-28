@@ -4,6 +4,7 @@ import fs from "fs";
 import { TestingBotConfig } from "../lib/types.js";
 import { isHosted, startTunnelHint } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import {
   AppAutomateClient,
   AppAutomateFramework,
@@ -305,7 +306,7 @@ export default function addAppAutomateTools(
         for (const run of status.runs || []) {
           text += formatFrameworkRun(run) + "\n";
         }
-        text += `### JUnit Report\n\n\`\`\`xml\n${junit}\n\`\`\``;
+        text += `### JUnit Report\n\n${fenceUntrusted(junit, "log")}`;
         return { content: [{ type: "text", text }] };
       } catch (error) {
         return handleMCPError("getAppAutomateRunResults", error);
