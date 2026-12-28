@@ -19,6 +19,7 @@ export interface StoredEntry {
   lastUsed: number;
   elements: [string, unknown][];
   shotScale?: number;
+  lastRef?: number;
   description: string;
   data?: Record<string, unknown>; // features' state (session-extensions.ts)
 }

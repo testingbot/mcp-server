@@ -62,6 +62,35 @@ describe.each([
     await call("stopSession", { sessionId: sid });
   });
 
+  it("keeps ids across listings, never reuses one, and answers a stale id with the screen", async () => {
+    const { call, sid } = await start(`70${name.length}7`, caps);
+    const first = textOf(await call("getSessionElements", { sessionId: sid }));
+    const reset = idFor(first, /Reset/);
+    const more = idFor(first, /More/);
+    const field = name === "iOS" ? /TextField: inputB/ : undefined;
+    await call("tap", { sessionId: sid, elementId: more, screenshot: false });
+
+    const second = textOf(await call("getSessionElements", { sessionId: sid }));
+    if (field) expect(idFor(second, field)).toBe(idFor(first, field));
+    expect(second).not.toMatch(new RegExp(`\\b${reset} `));
+
+    // Before, ids were renumbered: this one would have named another element.
+    const stale = await call("tap", { sessionId: sid, elementId: reset, screenshot: false });
+    expect(stale.isError).toBe(true);
+    const now = textOf(stale);
+    expect(now).toMatch(/Nothing was done\. On screen now/);
+    expect(now).toMatch(/untrusted-content/);
+    const usable = idFor(now, /TextField|EditText/);
+    const typed = await call("typeText", {
+      sessionId: sid,
+      elementId: usable,
+      text: "5",
+      screenshot: false,
+    });
+    expect(typed.isError, textOf(typed)).toBeFalsy();
+    await call("stopSession", { sessionId: sid });
+  });
+
   it("keeps an id-less text field's id valid after typing changes its text", async () => {
     // Found again by class and position only: its label is its text.
     const { call, sid, app } = await start(`70${name.length}3`, caps);
