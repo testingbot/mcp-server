@@ -32,6 +32,9 @@ export interface ManagedTunnel {
 }
 
 const CLOSE_TIMEOUT_MS = 15_000;
+// At shutdown the process exits after 15 s whatever happens (src/index.ts), so
+// waiting for starts and then stopping must fit well inside that.
+const SHUTDOWN_STEP_MS = 5_000;
 
 export function generateTunnelIdentifier(): string {
   return `mcp-${randomUUID().slice(0, 8)}`;
@@ -121,7 +124,7 @@ export class TunnelManager {
   }
 
   /** Stop a tunnel this process started. Returns false if there is none by that identifier. */
-  async stop(identifier: string): Promise<boolean> {
+  async stop(identifier: string, timeoutMs = CLOSE_TIMEOUT_MS): Promise<boolean> {
     let tunnel = this.tunnels.get(identifier);
     if (!tunnel && this.starting.has(identifier)) {
       await Promise.allSettled([this.starting.get(identifier)]);
@@ -149,7 +152,7 @@ export class TunnelManager {
           }
         }
         done();
-      }, CLOSE_TIMEOUT_MS);
+      }, timeoutMs);
       timer.unref?.();
       try {
         tunnel.process.close(done);
@@ -170,7 +173,7 @@ export class TunnelManager {
         await Promise.race([
           Promise.allSettled([...this.starting.values()]),
           new Promise<void>((r) => {
-            timer = setTimeout(r, CLOSE_TIMEOUT_MS);
+            timer = setTimeout(r, SHUTDOWN_STEP_MS);
             timer.unref?.();
           }),
         ]);
@@ -178,7 +181,7 @@ export class TunnelManager {
         clearTimeout(timer);
       }
     }
-    await Promise.allSettled([...this.tunnels.keys()].map((id) => this.stop(id)));
+    await Promise.allSettled([...this.tunnels.keys()].map((id) => this.stop(id, SHUTDOWN_STEP_MS)));
   }
 }
 

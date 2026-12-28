@@ -15,13 +15,19 @@ const logLevel = process.env.LOG_LEVEL || (isDevMode || debugToFile || isHosted 
 // Create logs directory in a user-writable location with restrictive permissions.
 let logFilePath: string | undefined;
 if (debugToFile) {
-  const candidates = [
-    path.join(credentialsDir(), "logs"),
-    path.join(os.tmpdir(), "testingbot-mcp-logs"),
+  // The fallback is a fresh folder with a random name: a fixed name under a
+  // shared /tmp could have been created by someone else.
+  const candidates: Array<() => string> = [
+    () => {
+      const dir = path.join(credentialsDir(), "logs");
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      return dir;
+    },
+    () => fs.mkdtempSync(path.join(os.tmpdir(), "testingbot-mcp-logs-")),
   ];
-  for (const logsDir of candidates) {
+  for (const makeDir of candidates) {
     try {
-      fs.mkdirSync(logsDir, { recursive: true, mode: 0o700 });
+      const logsDir = makeDir();
       try {
         fs.chmodSync(logsDir, 0o700);
       } catch {

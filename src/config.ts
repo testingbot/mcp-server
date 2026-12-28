@@ -1,9 +1,8 @@
-import dotenv from "dotenv";
+// First: the logger below reads its settings from the environment on load.
+import "./load-env.js";
 import { TestingBotConfig } from "./lib/types.js";
 import { loadFromCredentialsFile } from "./lib/credentials.js";
 import logger from "./lib/logger.js";
-
-dotenv.config();
 
 // A value is unusable when it is empty or an unsubstituted template such as
 // `${user_config.testingbot-key}` (a .mcpb install whose optional fields were
