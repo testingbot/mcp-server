@@ -10,6 +10,7 @@ import {
   type SessionContext,
 } from "./session-extensions.js";
 import logger from "../lib/logger.js";
+import type { ToolCallExtra } from "../lib/types.js";
 import { TUNNEL_DOCS_URL } from "../lib/mode-text.js";
 import { HubAuth, HubClient, HubError, elementId, elementRef } from "./hub-client.js";
 import { dialogNotice, isAlertOpen, noteNewTabs } from "./session-actions.js";
@@ -84,6 +85,7 @@ export interface SessionToolsOptions {
   hubUrl?: string;
   fetchImpl?: typeof fetch;
   startWaitMs?: number; // how long startSession blocks before returning "starting"
+  startProgressMs?: number; // how often a waiting call sends progress, when asked for it
   sessionStartTimeoutMs?: number;
   store?: SessionStore; // shared handles (Redis); in memory when absent
   // Called once per start when it resolves (usage numbers).
@@ -104,6 +106,7 @@ export interface SessionToolsOptions {
 
 const DEFAULTS = {
   startWaitMs: 40_000,
+  startProgressMs: 5_000,
   sessionStartTimeoutMs: 330_000,
   maxSessionsPerUser: 3,
   screenshotMaxSide: 1000,
@@ -341,7 +344,7 @@ type ToolDef = {
   name: string;
   description: string;
   schema: any;
-  handler: (args: any) => Promise<any>;
+  handler: (args: any, extra?: ToolCallExtra) => Promise<any>;
 };
 
 const text = (t: string) => ({ content: [{ type: "text", text: t }] });
@@ -361,6 +364,36 @@ const LOCATOR_STRATEGIES = [
   "name",
   "tag name",
 ] as const;
+
+// A client that asked for progress hears this often while a start is awaited,
+// so it sees the call is alive (and some clients restart their timeout on it).
+function startProgress(since: number) {
+  const seconds = Math.round((Date.now() - since) / 1000);
+  return {
+    progress: seconds,
+    message: `Waiting for the browser or device to start (${seconds} s)`,
+  };
+}
+
+// Wait for a starting session, at most `ms`, sending progress meanwhile.
+async function waitForStart(
+  pending: Promise<unknown>,
+  ms: number,
+  everyMs: number,
+  extra?: ToolCallExtra
+) {
+  const since = Date.now();
+  let timer: NodeJS.Timeout | undefined;
+  const notes = extra
+    ? setInterval(() => void extra.progress(startProgress(since)), everyMs)
+    : undefined;
+  try {
+    await Promise.race([pending, new Promise((r) => (timer = setTimeout(r, ms)))]);
+  } finally {
+    clearTimeout(timer);
+    clearInterval(notes);
+  }
+}
 
 const handleArg = z.string().describe("The sessionId returned by startSession.");
 const CSS_ESCAPE = (c: string) => c.replace(/[^\w-]/g, (ch) => `\\${ch}`);
@@ -984,7 +1017,7 @@ export function addSessionTools(
           `Longest the session may run, ${MIN_MINUTES}-${MAX_MINUTES} minutes (default ${DEFAULT_MAX_MINUTES}).`
         ),
     },
-    handler: async (args: any) => {
+    handler: async (args: any, extra?: ToolCallExtra) => {
       const p = need();
       registry.prune();
       let tunnelIdentifier: string | undefined;
@@ -1100,17 +1133,12 @@ export function addSessionTools(
           });
         }
       })();
-      let startTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          e.pending,
-          new Promise<void>((r) => {
-            startTimer = setTimeout(r, registry.opts.startWaitMs);
-          }),
-        ]);
-      } finally {
-        clearTimeout(startTimer);
-      }
+      await waitForStart(
+        e.pending,
+        registry.opts.startWaitMs,
+        registry.opts.startProgressMs,
+        extra
+      );
       const res = await statusResult(e, p.auth);
       if (e.state === "ready") {
         await registry.save(e).catch((err) => {
@@ -1212,27 +1240,23 @@ export function addSessionTools(
     description:
       "Check a session started with startSession. Waits up to 25 s for a starting session; returns 'ready' with a screenshot, 'starting', or why it failed.",
     schema: { sessionId: handleArg },
-    handler: async (args: any) => {
+    handler: async (args: any, extra?: ToolCallExtra) => {
       const p = need();
       let e = await registry.get(args.sessionId, p.sub, p.auth);
       if (!e) return fail("Unknown sessionId. Start a session with startSession.");
       if (e.state === "starting" && e.pending) {
-        let waitTimer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            e.pending,
-            new Promise<void>((r) => {
-              waitTimer = setTimeout(r, 25_000);
-            }),
-          ]);
-        } finally {
-          clearTimeout(waitTimer);
-        }
+        await waitForStart(e.pending, 25_000, registry.opts.startProgressMs, extra);
       } else if (e.state === "starting") {
         // Another server process is starting it: watch the store.
         const until = Date.now() + 25_000;
+        const since = Date.now();
+        let lastNote = since;
         while (e?.state === "starting" && !e.pending && Date.now() < until) {
           await new Promise((r) => setTimeout(r, 500));
+          if (Date.now() - lastNote >= registry.opts.startProgressMs) {
+            lastNote = Date.now();
+            await extra?.progress(startProgress(since));
+          }
           e = await registry.get(args.sessionId, p.sub, p.auth);
         }
         if (!e) return fail("Unknown sessionId. Start a session with startSession.");
@@ -1799,24 +1823,24 @@ export function addSessionTools(
   // Turn hub errors into tool errors the model can act on.
   for (const t of Object.values(tools)) {
     const inner = t.handler;
-    t.handler = (args: any) =>
+    t.handler = (args: any, extra?: ToolCallExtra) =>
       runInTool(t.name, async () => {
         const call: { ended?: Entry } = {};
-        const out: any = await handle(args, call);
+        const out: any = await handle(args, call, extra);
         // A session that ended on the hub: where its recording is.
         const recording = call.ended && (await recordingUrl(call.ended, false).catch(() => ""));
         if (recording && out?.content?.[0]?.type === "text")
           out.content[0].text += ` Its recording: ${recording}`;
         return out;
       });
-    const handle = async (args: any, call: { ended?: Entry }) => {
+    const handle = async (args: any, call: { ended?: Entry }, extra?: ToolCallExtra) => {
       // Element ids, screenshot scale and last use go back to the store.
       const persist = async () => {
         if (!registry.shared || !principal || !args?.sessionId || t.name === "startSession") return;
         await registry.save(registry.local(args.sessionId, principal.sub)).catch(() => null);
       };
       try {
-        const out = await inner(args);
+        const out = await inner(args, extra);
         await persist();
         return out;
       } catch (err) {

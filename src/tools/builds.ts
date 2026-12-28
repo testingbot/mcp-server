@@ -56,12 +56,35 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            offset,
+            limit,
+            builds: builds.map((build: any) => ({
+              id: String(build.id),
+              ...(build.name ? { name: String(build.name) } : {}),
+              tests: Number(build.tests) || 0,
+              ...(build.created_at ? { createdAt: String(build.created_at) } : {}),
+            })),
+          },
         };
       } catch (error) {
         return handleMCPError("getBuilds", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getBuilds.outputSchema = {
+    offset: z.number(),
+    limit: z.number(),
+    builds: z.array(
+      z.object({
+        id: z.string().describe("Build ID, for getTestsForBuild and deleteBuild."),
+        name: z.string().optional(),
+        tests: z.number().describe("Number of tests in the build."),
+        createdAt: z.string().optional(),
+      })
+    ),
+  };
 
   tools.getTestsForBuild = server.tool(
     "getTestsForBuild",
@@ -103,12 +126,41 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            buildId,
+            tests: tests.map((test: any) => ({
+              sessionId: String(test.session_id),
+              ...(test.status !== undefined && test.status !== null
+                ? { status: String(test.status) }
+                : {}),
+              ...(test.browser
+                ? { browser: `${test.browser}${test.version ? ` ${test.version}` : ""}` }
+                : {}),
+              ...(test.platform ? { platform: String(test.platform) } : {}),
+              ...(Number.isFinite(Number(test.duration)) && test.duration !== null
+                ? { durationSeconds: Number(test.duration) }
+                : {}),
+            })),
+          },
         };
       } catch (error) {
         return handleMCPError("getTestsForBuild", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getTestsForBuild.outputSchema = {
+    buildId: z.number(),
+    tests: z.array(
+      z.object({
+        sessionId: z.string().describe("Session ID, for getTestDetails and getFailureLogs."),
+        status: z.string().optional(),
+        browser: z.string().optional(),
+        platform: z.string().optional(),
+        durationSeconds: z.number().optional(),
+      })
+    ),
+  };
 
   tools.deleteBuild = server.tool(
     "deleteBuild",
