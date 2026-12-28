@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError } from "../lib/utils.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import logger from "../lib/logger.js";
 
 // Scheduled accessibility scans via /v1/accessibility/* (testingbot/web#783):
@@ -92,9 +93,16 @@ export function formatRunDetail(run: RunDetail): string {
     if (run.new_violations.length) out += ` (new: ${run.new_violations.slice(0, 10).join(", ")})`;
     out += "\n\n";
   }
-  out += rulesSection("WCAG A/AA violations", run.violations ?? []);
-  out += rulesSection("Needs review", run.needs_review ?? []);
-  out += rulesSection("Best-practice recommendations (not scored)", run.recommendations ?? []);
+  const sections = [
+    rulesSection("WCAG A/AA violations", run.violations ?? []),
+    rulesSection("Needs review", run.needs_review ?? []),
+    rulesSection("Best-practice recommendations (not scored)", run.recommendations ?? []),
+  ]
+    .filter(Boolean)
+    .join("");
+  if (sections) {
+    out += `${fenceUntrusted(sections.trimEnd(), "page")}\n\n`;
+  }
   out +=
     "_Automated checks cover only part of WCAG; a run without violations does not mean the page is compliant._\n";
   return out;

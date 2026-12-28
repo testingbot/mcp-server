@@ -3,7 +3,7 @@ import { TestingBotConfig } from "../lib/types.js";
 import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError, sanitizeSessionId } from "../lib/utils.js";
 import logger from "../lib/logger.js";
-import { fenceUntrusted } from "../lib/untrusted.js";
+import { fenceUntrusted, readResponseTail } from "../lib/untrusted.js";
 
 const SUPPORTED_LOG_TYPES = ["selenium", "browser", "chrome", "vm", "appium"] as const;
 type LogType = (typeof SUPPORTED_LOG_TYPES)[number];
@@ -23,27 +23,28 @@ async function fetchLog(url: string, maxBytes: number, signal: AbortSignal): Pro
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} fetching log`);
   }
-  const text = await response.text();
-  if (text.length <= maxBytes) return text;
-  // Keep the tail — failure context lives near the end of a log file.
-  return `… (truncated ${text.length - maxBytes} bytes) …\n` + text.slice(text.length - maxBytes);
+  return readResponseTail(response, maxBytes);
 }
 
 function selectLines(content: string, failuresOnly: boolean): string {
   if (!failuresOnly) return content;
   const lines = content.split(/\r?\n/);
-  const matches: string[] = [];
+  const intervals: Array<[number, number]> = [];
   for (let i = 0; i < lines.length; i++) {
     if (isFailureLine(lines[i])) {
       // Include 1 line of context above and below for readability.
       const start = Math.max(0, i - 1);
       const end = Math.min(lines.length, i + 2);
-      matches.push(lines.slice(start, end).join("\n"));
+      const last = intervals[intervals.length - 1];
+      if (last && start <= last[1]) {
+        last[1] = Math.max(last[1], end);
+      } else {
+        intervals.push([start, end]);
+      }
     }
   }
-  if (matches.length === 0) return "(no failure-relevant lines matched)";
-  // De-duplicate adjacent overlapping context windows.
-  return [...new Set(matches)].join("\n---\n");
+  if (intervals.length === 0) return "(no failure-relevant lines matched)";
+  return intervals.map(([start, end]) => lines.slice(start, end).join("\n")).join("\n---\n");
 }
 
 export default function addLogTools(server: any, testingBotApi: any, config: TestingBotConfig) {

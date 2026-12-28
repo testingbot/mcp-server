@@ -1,3 +1,5 @@
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
+
 // MCP prompts (prompts/list, prompts/get): ready-made task recipes a client can
 // offer as slash commands. Each one returns a single user message that tells the
 // model which TestingBot tools and resources to use, in which order, and what to
@@ -40,7 +42,7 @@ export const PROMPTS: PromptDefinition[] = [
       return [
         `Find out why TestingBot test ${id} failed.`,
         "",
-        `1. Call getTestDetails for ${id} (or read the resource testingbot://tests/${id}) to get its status, status message, environment and which logs exist.`,
+        `1. Call getTestDetails for ${id} (or read the resource testingbot://tests/${encodeURIComponent(id)}) to get its status, status message, environment and which logs exist.`,
         `2. If the analyzeTestFailure tool is available, call it for ${id}. If it reports that AI Analysis is not enabled, do not ask to enable it; carry on with the logs.`,
         `3. Call getFailureLogs for ${id} with failuresOnly=true. Read the full log of one type only if the failing lines are not enough.`,
         "4. Report: what the test was doing, the step that failed, the most likely cause (application bug, test script, environment or flaky), the log lines that show it, and one to three concrete fixes. Quote the evidence; say how sure you are and do not guess beyond it.",
@@ -64,7 +66,7 @@ export const PROMPTS: PromptDefinition[] = [
       return [
         `Summarise TestingBot build ${id}.`,
         "",
-        `1. Call getTestsForBuild for build ${id} (or read testingbot://builds/${id}).`,
+        `1. Call getTestsForBuild for build ${id} (or read testingbot://builds/${encodeURIComponent(id)}).`,
         "2. Count passed, failed and unknown tests, and list the environments (browser/OS or device) they ran on.",
         "3. For each failed test (at most 10), call getFailureLogs with failuresOnly=true. If analyzeTestFailure is available and enabled, use getAiFailureAnalysis to read existing analyses first; only start new ones for up to 3 tests.",
         "4. Group the failures by shared cause (same error message, same environment, same step).",
@@ -109,10 +111,15 @@ export function listPrompts() {
 
 export function getPrompt(name: string, args: Record<string, string> = {}) {
   const prompt = PROMPTS.find((p) => p.name === name);
-  if (!prompt) throw new Error(`Unknown prompt: ${name}`);
+  if (!prompt) {
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown prompt: ${name}`);
+  }
   for (const a of prompt.arguments) {
     if (a.required && !arg(args, a.name)) {
-      throw new Error(`Prompt ${name} needs the argument "${a.name}"`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Prompt ${name} needs the argument "${a.name}"`
+      );
     }
   }
   return {

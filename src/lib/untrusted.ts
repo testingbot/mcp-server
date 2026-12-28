@@ -14,23 +14,26 @@ const INVISIBLE = new RegExp(
   "[" +
     [
       [0xad],
+      [0x034f],
+      [0x061c],
       [0x180e],
       [0x200b, 0x200f],
       [0x202a, 0x202e],
       [0x2060, 0x2064],
       [0x2066, 0x2069],
+      [0xfe00, 0xfe0f],
       [0xfeff],
     ]
       .map(([a, b]) =>
         b ? `\\u{${a.toString(16)}}-\\u{${b.toString(16)}}` : `\\u{${a.toString(16)}}`
       )
       .join("") +
-    "]|[\\u{e0000}-\\u{e007f}]",
+    "]|[\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]",
   "gu"
 );
 
 export function stripInvisible(s: string): string {
-  return s.replace(INVISIBLE, "");
+  return String(s ?? "").replace(INVISIBLE, "");
 }
 
 export const UNTRUSTED_NOTICE =
@@ -43,4 +46,54 @@ export function fenceUntrusted(body: string, source: UntrustedSource): string {
   const nonce = crypto.randomBytes(6).toString("hex");
   const clean = stripInvisible(body).replace(/<\/?untrusted-content[^>]*>/gi, "[marker removed]");
   return `${UNTRUSTED_NOTICE}\n<untrusted-content source="${source}" nonce="${nonce}">\n${clean}\n</untrusted-content nonce="${nonce}">`;
+}
+
+// Stream a fetch Response keeping only a rolling tail of at most `maxBytes`
+// UTF-8 bytes in RAM, so multi-hundred-MB logs cannot OOM the server.
+export async function readResponseTail(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const text = await response.text();
+    const buf = Buffer.from(text, "utf8");
+    if (buf.length <= maxBytes) return text;
+    return (
+      `… (truncated ${buf.length - maxBytes} bytes) …\n` +
+      buf.subarray(buf.length - maxBytes).toString("utf8")
+    );
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let buffered = 0;
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+      total += chunk.length;
+      if (chunk.length >= maxBytes) {
+        chunks.length = 0;
+        chunks.push(chunk.subarray(chunk.length - maxBytes));
+        buffered = maxBytes;
+      } else {
+        chunks.push(chunk);
+        buffered += chunk.length;
+        while (buffered > maxBytes && chunks.length > 1) {
+          const excess = buffered - maxBytes;
+          if (chunks[0].length <= excess) {
+            buffered -= chunks[0].length;
+            chunks.shift();
+          } else {
+            chunks[0] = chunks[0].subarray(excess);
+            buffered = maxBytes;
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const tail = Buffer.concat(chunks).toString("utf8");
+  if (total <= maxBytes) return tail;
+  return `… (truncated ${total - maxBytes} bytes) …\n` + tail;
 }

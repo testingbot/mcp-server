@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError } from "../lib/utils.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import logger from "../lib/logger.js";
 
 // Visual testing review via /v1/visual/* (testingbot/web#774): list hosted
@@ -75,19 +76,20 @@ export function formatRunDetail(run: VisualRunDetail): string {
     out += "_No changed regions recorded for this run._\n\n";
   } else {
     out += `### What changed (${regions.length} region${regions.length === 1 ? "" : "s"})\n\n`;
+    let regionsText = "";
     for (const r of regions) {
       const label = r.name ? `“${r.name}”` : "unnamed region";
-      out += `${r.number}. ${label} [${r.kind}] at ${r.x},${r.y} ${r.width}×${r.height}px, ${r.changed_pct}% of the page`;
+      regionsText += `${r.number}. ${label} [${r.kind}] at ${r.x},${r.y} ${r.width}×${r.height}px, ${r.changed_pct}% of the page`;
       const notes: string[] = [];
       if (r.faint) notes.push("barely visible");
       if (r.rendering_only) notes.push("rendering only: same text in the same place");
-      if (notes.length) out += ` (${notes.join("; ")})`;
-      out += "\n";
-      if (r.change) out += `   - Change (AI): ${r.change}\n`;
-      if (r.text_change) out += `   - Text: ${r.text_change}\n`;
-      for (const css of r.css_changes ?? []) out += `   - CSS: ${css}\n`;
+      if (notes.length) regionsText += ` (${notes.join("; ")})`;
+      regionsText += "\n";
+      if (r.change) regionsText += `   - Change (AI): ${r.change}\n`;
+      if (r.text_change) regionsText += `   - Text: ${r.text_change}\n`;
+      for (const css of r.css_changes ?? []) regionsText += `   - CSS: ${css}\n`;
     }
-    out += "\n";
+    out += `${fenceUntrusted(regionsText.trimEnd(), "analysis")}\n\n`;
     out +=
       "_Kinds: new = changed in this run; repeating = changes on every run (a mask candidate); ignored = masked; matched = within its match level._\n";
     if (!run.ai_region_names) {
