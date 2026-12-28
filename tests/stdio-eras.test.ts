@@ -60,6 +60,10 @@ describe.each(ERAS)("stdio server, protocol era %s", (_label, options, era) => {
       era === "modern" ? "2026-07-28" : "2025-11-25"
     );
     expect(client.getServerVersion()?.name).toBe("@testingbot/mcp-server");
+    expect(client.getServerVersion()).toMatchObject({
+      title: "TestingBot",
+      icons: [{ mimeType: "image/png", sizes: ["512x512"] }],
+    });
     expect(client.getServerCapabilities()).toMatchObject({
       tools: { listChanged: true },
       prompts: {},

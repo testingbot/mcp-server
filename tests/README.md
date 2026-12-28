@@ -7,6 +7,7 @@ Tiers, cheapest first. To try the server by hand, `npm run sandbox` (see `sandbo
 | Unit       | `npm test`                                         | Each module on its own, with fake `fetch`                                    | ~5 s     |
 | End to end | `npm run test:e2e`                                 | The real hosted server over HTTP against fakes and a real Chrome (below), plus sign-in for every client profile with the MCP SDK's OAuth client | ~1 min   |
 | Live       | `TB_LIVE=1 TB_KEY=… TB_SECRET=… npm run test:live` | The hosted server against the production hub and real devices. Uses minutes. | 3-10 min |
+| Conformance | `npm run test:conformance` | The official MCP conformance suite against the hosted server, for protocol revisions 2025-11-25 and 2026-07-28. Scenarios that need the suite's own fixture tools are pinned in `tests/conformance/baseline-*.yml`; a new failure, or a pinned scenario that starts passing, fails the run. | ~15 s |
 | Real AI clients | `npm run test:clients` | Codex (OpenAI), Claude Code and Antigravity (Gemini) do the same tasks against the sandbox; recorded to video. Uses your model accounts. See `tests/clients/README.md` | 5-15 min |
 
 ## End-to-end harness (`tests/harness`, `tests/e2e`)

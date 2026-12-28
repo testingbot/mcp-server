@@ -86,7 +86,7 @@ describe("hosted MCP HTTP app", () => {
         authorization_servers: ["https://testingbot.com"],
         bearer_methods_supported: ["header"],
       });
-      expect(res.body.scopes_supported).toContain("offline_access");
+      expect(res.body.scopes_supported).toEqual(["mcp:read", "mcp:write"]);
     }
   });
 
@@ -418,6 +418,21 @@ describe("hosted MCP HTTP app, protocol revision 2026-07-28", () => {
     const list = await modern(makeApp(), "resources/list");
     expect(list.status).toBe(200);
     expect(list.body.result.resources).toHaveLength(1);
+  });
+
+  it("answers resources/templates/list with an empty list", async () => {
+    const list = await modern(makeApp(), "resources/templates/list");
+    expect(list.status).toBe(200);
+    expect(list.body.result.resourceTemplates).toEqual([]);
+  });
+
+  it("identifies itself with a title, website and icon", async () => {
+    const res = await modern(makeApp(), "server/discover");
+    expect(res.body.result._meta["io.modelcontextprotocol/serverInfo"]).toMatchObject({
+      title: "TestingBot",
+      websiteUrl: "https://testingbot.com/support/ai/mcp",
+      icons: [{ mimeType: "image/png", sizes: ["512x512"] }],
+    });
   });
 
   it("counts tool calls against the rate limit", async () => {

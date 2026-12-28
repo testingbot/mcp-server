@@ -197,7 +197,9 @@ export function createHostedApp(opts: HostedAppOptions): Express {
     res.json({
       resource: opts.resourceUrl,
       authorization_servers: [opts.issuer],
-      scopes_supported: ["mcp:read", "mcp:write", "offline_access"],
+      // No offline_access: refresh tokens are the authorization server's
+      // business, not a requirement of this resource (MCP authorization spec).
+      scopes_supported: ["mcp:read", "mcp:write"],
       bearer_methods_supported: ["header"],
       resource_name: "TestingBot",
       ...(opts.documentationUrl && { resource_documentation: opts.documentationUrl }),

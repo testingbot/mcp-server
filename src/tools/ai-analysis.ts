@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError, sanitizeSessionId, sleep } from "../lib/utils.js";
 import logger from "../lib/logger.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 
 // AI Insights (AI test failure analysis) via GET/POST /v1/tests/:id/ai_analysis.
 // The API applies the account's consent gate: until the account owner turns on
@@ -70,10 +71,13 @@ export function formatAnalysis(a: AiAnalysis): string {
   if (a.test_url) out += `**Dashboard**: ${a.test_url}\n`;
   out += "\n";
 
+  // The analysis is written from the test's logs, so it can repeat text the
+  // tested page or app put there.
   const sections = a.sections ?? {};
-  for (const [key, title] of SECTION_TITLES) {
-    if (sections[key]) out += `### ${title}\n\n${sections[key]}\n\n`;
-  }
+  const body = SECTION_TITLES.filter(([key]) => sections[key])
+    .map(([key, title]) => `### ${title}\n\n${sections[key]}`)
+    .join("\n\n");
+  if (body) out += `${fenceUntrusted(body, "analysis")}\n\n`;
   if (a.status === "none") {
     out += "_No analysis yet. Call analyzeTestFailure to start one._\n";
   } else if (a.status === "pending" || a.status === "running") {

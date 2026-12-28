@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fenceUntrusted } from "./untrusted.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import { elementId, elementRef } from "./hub-client.js";
 import { nativeElements, type ElementTarget } from "./session-tools.js";
 import {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fenceUntrusted } from "./untrusted.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import { HubClient, HubError, elementId, elementRef } from "./hub-client.js";
 import { wireLocator, type Entry } from "./session-tools.js";
 import {
