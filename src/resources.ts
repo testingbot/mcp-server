@@ -1,3 +1,4 @@
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { sanitizeSessionId } from "./lib/utils.js";
 
 // MCP resources (resources/list, resources/templates/list, resources/read):
@@ -7,6 +8,11 @@ import { sanitizeSessionId } from "./lib/utils.js";
 //   testingbot://tests/{sessionId}/logs/{logType}   one session log (text, tail)
 //   testingbot://builds/{buildId}                   tests in a build (JSON)
 //   testingbot://insights/flaky-tests               most flaky tests (JSON)
+
+// Resource not found: invalid params with the URI in the error data, as the
+// 2026-07-28 revision asks.
+const notFound = (message: string, uri: string) =>
+  new ProtocolError(ProtocolErrorCode.InvalidParams, message, { uri });
 
 const LOG_TYPES = ["selenium", "browser", "chrome", "vm", "appium"];
 const MAX_LOG_BYTES = 200_000;
@@ -76,9 +82,9 @@ export async function readResource(
   try {
     parsed = new URL(uri);
   } catch {
-    throw new Error(`Invalid resource URI: ${uri}`);
+    throw notFound(`Invalid resource URI: ${uri}`, uri);
   }
-  if (parsed.protocol !== "testingbot:") throw new Error(`Unknown resource URI: ${uri}`);
+  if (parsed.protocol !== "testingbot:") throw notFound(`Unknown resource URI: ${uri}`, uri);
 
   // For testingbot://tests/abc the "host" is "tests" and the path is "/abc".
   const parts = [parsed.host, ...parsed.pathname.split("/").filter(Boolean)];
@@ -119,5 +125,5 @@ export async function readResource(
     return { contents: [json(uri, { time_range: range, flaky_tests: rows, meta: body?.meta })] };
   }
 
-  throw new Error(`Unknown resource URI: ${uri}`);
+  throw notFound(`Unknown resource URI: ${uri}`, uri);
 }

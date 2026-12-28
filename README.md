@@ -1029,7 +1029,7 @@ VS Code, Cursor, Perplexity, Mistral) and its tests: [tests/clients/README.md](t
 Environment: `MCP_PUBLIC_URL`, `OAUTH_ISSUER`, `TB_API_BASE`, `OAUTH_INTROSPECT_URL`,
 `OAUTH_INTROSPECT_HOST`, `OAUTH_INTROSPECT_SECRET` (required), `MCP_ALLOWED_HOSTS`,
 `MCP_ALLOWED_ORIGINS`, `MCP_SESSION_STORE`, `TB_HUB_URL`, `MCP_BIND` (default `127.0.0.1`),
-`LOG_LEVEL`. Tests: `npm test`, `npm run test:e2e`, `npm run test:live` (see `tests/README.md`).
+`LOG_LEVEL`. Tests: `npm test`, `npm run test:e2e`, `npm run test:live`, `npm run test:conformance` (see `tests/README.md`).
 
 ## Project Structure
 

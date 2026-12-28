@@ -1,0 +1,43 @@
+# Known failures of `npm run test:conformance` at spec 2026-07-28.
+#
+# None of these is a protocol defect in the hosted server. Each scenario needs
+# something the hosted server does not offer:
+#   - the suite's fixture tools, prompts and resources (test_image,
+#     test://static-text, test_missing_capability, ...)
+#   - prompts and completions (the hosted server has tools and one resource)
+#   - elicitation, sampling and roots through input_required results
+#   - progress notifications (responses are plain JSON)
+#
+# An entry is a whole scenario, or `<scenario>:<check-id>` for one check of a
+# scenario whose other checks must keep passing. A scenario that starts passing
+# fails the run until its entry is removed.
+server:
+  - caching:sep-2549-prompts-list-caching-hints
+  - completion-complete
+  - input-required-result-basic-elicitation
+  - input-required-result-basic-list-roots
+  - input-required-result-basic-sampling
+  - input-required-result-capability-check
+  - input-required-result-missing-input-response
+  - input-required-result-multi-round
+  - input-required-result-multiple-input-requests
+  - input-required-result-non-tool-request
+  - input-required-result-request-state
+  - input-required-result-result-type
+  - input-required-result-tampered-state
+  - input-required-result-validate-input
+  - prompts-get-embedded-resource
+  - prompts-get-simple
+  - prompts-get-with-args
+  - prompts-get-with-image
+  - prompts-list
+  - resources-read-binary
+  - resources-read-text
+  - resources-templates-read
+  - server-stateless:sep-2575-server-rejects-undeclared-capability
+  - server-stateless:sep-2575-missing-capability-http-400
+  - tools-call-audio
+  - tools-call-embedded-resource
+  - tools-call-image
+  - tools-call-mixed-content
+  - tools-call-with-progress

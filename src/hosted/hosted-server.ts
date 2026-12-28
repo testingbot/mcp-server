@@ -20,6 +20,7 @@ import addAppAutomateTools from "../tools/app-automate.js";
 import { annotationsFor, HostedToolPolicy, securitySchemesFor } from "./tool-policy.js";
 import { addSessionTools, Principal, SessionRegistry, sessionRegistry } from "./session-tools.js";
 import { checkToolArgs } from "./tool-args.js";
+import { SERVER_ICONS, SERVER_WEBSITE } from "../lib/constants.js";
 import {
   LIVE_VIEW_PANEL_URI,
   hasPanel,
@@ -174,7 +175,13 @@ export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
     opts.registry ?? sessionRegistry()
   );
   const server = new McpServer(
-    { name: packageJson.name, version: packageJson.version, title: "TestingBot" },
+    {
+      name: packageJson.name,
+      version: packageJson.version,
+      title: "TestingBot",
+      websiteUrl: SERVER_WEBSITE,
+      icons: SERVER_ICONS,
+    },
     { capabilities: { tools: {}, resources: {} }, instructions: HOSTED_INSTRUCTIONS }
   );
 
@@ -182,11 +189,14 @@ export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
   server.setRequestHandler("resources/list", async () => ({
     resources: [panelResource()],
   }));
+  // No templates, but a client that sees the resources capability may ask.
+  server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: [] }));
   server.setRequestHandler("resources/read", async (request) => {
     if (request.params.uri !== LIVE_VIEW_PANEL_URI) {
       throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `Unknown resource: ${request.params.uri}`
+        `Unknown resource: ${request.params.uri}`,
+        { uri: request.params.uri }
       );
     }
     return panelResourceContents();

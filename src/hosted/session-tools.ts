@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { z } from "zod";
 import sharp from "sharp";
 import "./live-view.js"; // registers liveView links, handOffToUser and recording links
-import { fenceUntrusted } from "./untrusted.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import {
   runInTool,
   sessionFeatures,

@@ -8,6 +8,15 @@
     "source": "github"
   },
   "websiteUrl": "https://testingbot.com/support/ai/mcp",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/testingbot/mcp-server/main/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
   "version": "1.5.5",
   "remotes": [
     {

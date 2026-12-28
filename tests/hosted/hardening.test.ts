@@ -3,7 +3,7 @@ import { wireLocator } from "../../src/hosted/session-tools.js";
 import { requestCost } from "../../src/hosted/http-app.js";
 import { RateLimiter } from "../../src/hosted/rate-limit.js";
 import { hostedToolPolicies } from "../../src/hosted/tool-policy.js";
-import { fenceUntrusted, stripInvisible } from "../../src/hosted/untrusted.js";
+import { fenceUntrusted, stripInvisible } from "../../src/lib/untrusted.js";
 
 describe("wireLocator", () => {
   it("rewrites Selenium-only strategies to CSS for browsers, as Selenium clients do", () => {
