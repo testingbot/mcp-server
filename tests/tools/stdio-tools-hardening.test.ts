@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { unzipSync } from "fflate";
 import { isPrivateUrl, validateHttpUrl } from "../../src/lib/utils.js";
 import { AppAutomateClient } from "../../src/lib/app-automate-client.js";
 import { matchesAnyGlob } from "../../src/tools/project.js";
@@ -67,7 +68,7 @@ describe("AppAutomateClient.submitForm & findRunsByBuildName", () => {
       new Response("<html>502 Bad Gateway</html>", { status: 502 })
     );
     try {
-      const client = new AppAutomateClient("k", "s");
+      const client = new AppAutomateClient(cfg);
       await expect(client.uploadApp(apk)).rejects.toThrow(/HTTP 502/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -75,7 +76,7 @@ describe("AppAutomateClient.submitForm & findRunsByBuildName", () => {
   });
 
   it("rejects empty or path-traversal build names", async () => {
-    const client = new AppAutomateClient("k", "s");
+    const client = new AppAutomateClient(cfg);
     await expect(client.findRunsByBuildName("..")).rejects.toThrow(/Invalid buildName/);
     await expect(client.findRunsByBuildName(".")).rejects.toThrow(/Invalid buildName/);
     await expect(client.findRunsByBuildName("   ")).rejects.toThrow(/Invalid buildName/);
@@ -121,10 +122,9 @@ describe("maestro.ts outcomes & bounded flow collection", () => {
           { status: 200 }
         );
       }
-      return new Response(
-        JSON.stringify({ id: 7, status: "CANCELLED", success: 0, flows: [] }),
-        { status: 200 }
-      );
+      return new Response(JSON.stringify({ id: 7, status: "CANCELLED", success: 0, flows: [] }), {
+        status: 200,
+      });
     });
     const tools = addMaestroTools(host, {}, cfg);
     const runRes = await tools.getMaestroRunResults.handler({ projectId: 1, runId: 7 });
@@ -148,14 +148,21 @@ describe("maestro.ts outcomes & bounded flow collection", () => {
     writeFileSync(join(dir, ".git/bad.yaml"), "appId: evil");
     writeFileSync(join(dir, "node_modules/pkg/bad.yaml"), "appId: evil");
     writeFileSync(join(dir, "login.yaml"), "appId: com.example");
+    // A folder called build or dist can hold flows: those are uploaded.
+    mkdirSync(join(dir, "build"), { recursive: true });
+    writeFileSync(join(dir, "build/checkout.yaml"), "appId: com.example");
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ id: 12 }), { status: 200 })
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ id: 12 }), { status: 200 }));
     try {
       const tools = addMaestroTools(host, {}, cfg);
       const res = await tools.uploadMaestroFlows.handler({ projectId: 1, flowsPath: dir });
       expect(res.isError).toBeUndefined();
+      const form = fetchMock.mock.calls.at(-1)![1]!.body as FormData;
+      const zip = [...form.values()].find((v) => typeof v !== "string") as Blob;
+      const names = Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer()))).sort();
+      expect(names).toEqual(["build/checkout.yaml", "login.yaml"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -207,6 +214,6 @@ describe("tests, tunnels, browsers, user, cdp validation & guards", () => {
       platform: "WIN11",
     });
     expect(cdpRes.isError).toBe(true);
-    expect(cdpRes.content[0].text).toMatch(/CDP URL/);
+    expect(cdpRes.content[0].text).toMatch(/CDP URL for session x\. Stop it with stopTest/);
   });
 });

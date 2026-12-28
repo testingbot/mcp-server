@@ -36,11 +36,15 @@ function validateAppPath(input: string): string {
   return resolved;
 }
 
-const IGNORED_FLOW_DIRS = new Set([".git", "node_modules", "dist", "build", ".next", "coverage"]);
-const MAX_FLOW_DEPTH = 10;
-const MAX_FLOW_FILES = 200;
-const MAX_FLOW_BYTES = 10 * 1024 * 1024;
-const MAX_ZIP_BYTES = 50 * 1024 * 1024;
+// Never part of a flow workspace. Other folder names (build, dist, ...) can
+// hold flows, so they are read like any other folder.
+const IGNORED_FLOW_DIRS = new Set([".git", "node_modules"]);
+// Guards against a flowsPath that points at a whole repository or disk, set
+// far above any real flow workspace.
+const MAX_FLOW_DEPTH = 25;
+const MAX_FLOW_FILES = 2000;
+const MAX_FLOW_BYTES = 50 * 1024 * 1024;
+const MAX_ZIP_BYTES = 200 * 1024 * 1024;
 
 // Collect all .yaml/.yml files under a directory (recursively), preserving
 // relative paths so runFlow/runScript references between flows keep working.
@@ -51,7 +55,11 @@ function collectYamlFiles(
   state = { count: 0, bytes: 0 },
   depth = 0
 ) {
-  if (depth > MAX_FLOW_DEPTH) return;
+  if (depth > MAX_FLOW_DEPTH) {
+    throw new Error(
+      `Folders under ${baseDir} are nested more than ${MAX_FLOW_DEPTH} levels deep. Point flowsPath at your Maestro flows directory.`
+    );
+  }
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
