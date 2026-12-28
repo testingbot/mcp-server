@@ -29,9 +29,31 @@ import { Introspector } from "./hosted/introspection.js";
 //                          MCP_USAGE_DISABLED=1 turns them off
 //   OPENAI_APPS_CHALLENGE  domain-verification token from OpenAI's plugin dashboard, served at
 //                          /.well-known/openai-apps-challenge (404 when unset)
+export function parseHttpPort(argv: string[], envPort: string | undefined): number {
+  let raw: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--port") {
+      raw = argv[i + 1];
+      if (!raw || raw.startsWith("--")) {
+        throw new Error("Invalid --port value: expected a port number between 1 and 65535.");
+      }
+      break;
+    }
+    if (argv[i].startsWith("--port=")) {
+      raw = argv[i].slice("--port=".length);
+      break;
+    }
+  }
+  const source = raw ?? envPort ?? "3100";
+  const port = Number(source);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid port "${source}": expected an integer between 1 and 65535.`);
+  }
+  return port;
+}
+
 export async function startHttp(argv: string[] = process.argv): Promise<void> {
-  const portIdx = argv.indexOf("--port");
-  const port = Number(portIdx >= 0 ? argv[portIdx + 1] : (process.env.PORT ?? 3100));
+  const port = parseHttpPort(argv, process.env.PORT);
   const bind = process.env.MCP_BIND ?? "127.0.0.1";
 
   const resourceUrl = process.env.MCP_PUBLIC_URL ?? "https://mcp.testingbot.com/mcp";
@@ -44,7 +66,7 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
   }
 
   const hostHeader = process.env.OAUTH_INTROSPECT_HOST;
-  const sibling = (path: string) => introspectUrl.replace(/\/introspect\/?$/, `/${path}`);
+  const sibling = (path: string) => new URL(path, introspectUrl).toString();
   const tokenExchanger =
     process.env.MCP_TOKEN_EXCHANGE === "1"
       ? new TokenExchanger({
@@ -95,17 +117,26 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
   const server = app.listen(port, bind, () => {
     logger.info({ port, bind, resourceUrl }, "TestingBot MCP Server listening (hosted HTTP mode)");
   });
+  server.on("error", (err) => {
+    logger.error({ err, port, bind }, "Hosted HTTP server failed to listen");
+    process.exit(1);
+  });
 
   // Drain on SIGTERM: stop accepting, let in-flight calls (max 60 s) finish.
+  let shuttingDown = false;
   const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logger.info({ signal }, "Shutting down hosted MCP server");
     server.close(() => {
       void sessionRegistry()
         .stopAll()
         .then((n) => logger.info({ stopped: n }, "Stopped open device sessions"))
         .then(() => usage?.close())
+        .catch((err) => logger.error({ err }, "Error during hosted server shutdown"))
         .finally(() => process.exit(0));
     });
+    server.closeIdleConnections?.();
     setTimeout(() => process.exit(0), 65_000).unref();
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));

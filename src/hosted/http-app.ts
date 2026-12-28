@@ -272,8 +272,22 @@ export function createHostedApp(opts: HostedAppOptions): Express {
     onerror: (error) => logger.error({ error: error.message }, "mcp request failed"),
   });
 
+  const MAX_BATCH_SIZE = 20;
   app.post(mcpPath, express.json({ limit: BODY_LIMIT }), async (req: Request, res: Response) => {
     const requestId = crypto.randomUUID();
+    if (Array.isArray(req.body)) {
+      if (req.body.length > MAX_BATCH_SIZE) {
+        res
+          .status(400)
+          .json(rpcError(req.body, -32600, `Batch size exceeds limit of ${MAX_BATCH_SIZE}.`));
+        return;
+      }
+      if (req.body.length > 1 && !ipLimiter.take(`ip:${req.ip}`, req.body.length - 1)) {
+        res.setHeader("Retry-After", "30");
+        res.status(429).json(rpcError(req.body, -32029, "Too many requests."));
+        return;
+      }
+    }
     // The SDK's own routing decision: true for a 2025-era request (no
     // per-request envelope), false for everything the 2026-07-28 path answers.
     // If it cannot tell, the request takes the 2025 path, as it always did.
@@ -285,7 +299,8 @@ export function createHostedApp(opts: HostedAppOptions): Express {
         ? "mcp:read"
         : requiredScope(req.body, policies);
     const header = String(req.headers.authorization ?? "");
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+    const bearerMatch = /^Bearer\s+(\S.*)$/i.exec(header);
+    const token = bearerMatch ? bearerMatch[1].trim() : null;
 
     let info: TokenInfo | null = null;
     if (token) {

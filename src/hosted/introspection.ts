@@ -25,6 +25,7 @@ export interface IntrospectorOptions {
   hostHeader?: string;
   ttlMs?: number;
   timeoutMs?: number;
+  maxEntries?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -52,12 +53,14 @@ export function tokenDigest(token: string): string {
 
 export class Introspector {
   private cache = new Map<string, { info: TokenInfo; until: number }>();
+  private inflight = new Map<string, Promise<TokenInfo>>();
   private opts: Required<Omit<IntrospectorOptions, "hostHeader">> & { hostHeader?: string };
 
   constructor(opts: IntrospectorOptions) {
     this.opts = {
       ttlMs: 60_000,
       timeoutMs: 5_000,
+      maxEntries: 10_000,
       fetchImpl: introspectFetch,
       now: Date.now,
       ...opts,
@@ -69,13 +72,27 @@ export class Introspector {
     const now = this.opts.now();
     const hit = this.cache.get(key);
     if (hit && hit.until > now) return hit.info;
+    const running = this.inflight.get(key);
+    if (running) return running;
 
-    const info = await this.fetchInfo(token);
-    // Never cache past the token's own expiry.
-    const expMs = info.exp ? info.exp * 1000 : Infinity;
-    this.cache.set(key, { info, until: Math.min(now + this.opts.ttlMs, expMs) });
-    this.prune(now);
-    return info;
+    const p = this.fetchInfo(token)
+      .then((info) => {
+        const t = this.opts.now();
+        // Never cache past the token's own expiry, and keep inactive tokens short-lived.
+        const expMs = typeof info.exp === "number" ? info.exp * 1000 : Infinity;
+        const ttl = info.active ? this.opts.ttlMs : Math.min(this.opts.ttlMs, 5_000);
+        const until = Math.min(t + ttl, expMs);
+        if (until > t) {
+          this.prune(t);
+          this.cache.set(key, { info, until });
+        }
+        return info;
+      })
+      .finally(() => {
+        this.inflight.delete(key);
+      });
+    this.inflight.set(key, p);
+    return p;
   }
 
   private async fetchInfo(token: string): Promise<TokenInfo> {
@@ -100,7 +117,14 @@ export class Introspector {
   }
 
   private prune(now: number) {
-    if (this.cache.size < 10_000) return;
-    for (const [k, v] of this.cache) if (v.until <= now) this.cache.delete(k);
+    if (this.cache.size < this.opts.maxEntries) return;
+    for (const [k, v] of this.cache) {
+      if (v.until <= now) this.cache.delete(k);
+    }
+    while (this.cache.size >= this.opts.maxEntries) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
   }
 }

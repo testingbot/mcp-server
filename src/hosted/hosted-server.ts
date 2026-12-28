@@ -208,13 +208,13 @@ export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
 
   server.setRequestHandler("tools/call", async (request) => {
     const name = request.params.name;
-    const tool = tools[name];
+    const tool = Object.hasOwn(tools, name) ? tools[name] : undefined;
     if (!tool) return errorResult(`Tool not available on the hosted server: ${name}`);
 
     const started = Date.now();
     let result: any;
-    const checked = checkToolArgs(name, tool.schema, request.params.arguments);
     try {
+      const checked = checkToolArgs(name, tool.schema, request.params.arguments);
       result = !checked.ok
         ? errorResult(checked.message)
         : await withTimeout(tool.handler(checked.data), opts.timeoutMs ?? TOOL_TIMEOUT_MS);
@@ -236,19 +236,23 @@ export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | any> {
   let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  const handled = promise.catch((err) => {
+    if (timedOut) return undefined as unknown as T;
+    throw err;
+  });
   const timeout = new Promise((resolve) => {
-    timer = setTimeout(
-      () =>
-        resolve(
-          errorResult(
-            `The tool did not finish within ${Math.round(ms / 1000)} s. If it started a run, poll its status tool.`
-          )
-        ),
-      ms
-    );
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve(
+        errorResult(
+          `The tool did not finish within ${Math.round(ms / 1000)} s. If it started a run, poll its status tool.`
+        )
+      );
+    }, ms);
   });
   try {
-    return await Promise.race([promise, timeout]);
+    return await Promise.race([handled, timeout]);
   } finally {
     if (timer) clearTimeout(timer);
   }

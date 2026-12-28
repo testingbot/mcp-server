@@ -111,7 +111,11 @@ export const HOSTED_DESTRUCTIVE_TOOLS: Record<string, HostedToolPolicy> = {
 // policies when they are loaded.
 export function registerHostedTools(policies: Record<string, HostedToolPolicy>) {
   for (const [name, policy] of Object.entries(policies)) {
-    if (HOSTED_TOOLS[name] || HOSTED_DESTRUCTIVE_TOOLS[name] || HOSTED_SCRIPT_TOOLS[name])
+    if (
+      Object.hasOwn(HOSTED_TOOLS, name) ||
+      Object.hasOwn(HOSTED_DESTRUCTIVE_TOOLS, name) ||
+      Object.hasOwn(HOSTED_SCRIPT_TOOLS, name)
+    )
       throw new Error(`Tool policy for ${name} exists already`);
     HOSTED_TOOLS[name] = policy;
   }
@@ -120,7 +124,10 @@ export function registerHostedTools(policies: Record<string, HostedToolPolicy>) 
 // A tool's policy whether or not its flag is on, for checks that must also
 // cover the opt-in tools (the live-view pause).
 export function hostedToolPolicy(name: string): HostedToolPolicy | undefined {
-  return HOSTED_TOOLS[name] ?? HOSTED_DESTRUCTIVE_TOOLS[name] ?? HOSTED_SCRIPT_TOOLS[name];
+  if (Object.hasOwn(HOSTED_TOOLS, name)) return HOSTED_TOOLS[name];
+  if (Object.hasOwn(HOSTED_DESTRUCTIVE_TOOLS, name)) return HOSTED_DESTRUCTIVE_TOOLS[name];
+  if (Object.hasOwn(HOSTED_SCRIPT_TOOLS, name)) return HOSTED_SCRIPT_TOOLS[name];
+  return undefined;
 }
 
 export function hostedToolPolicies(
