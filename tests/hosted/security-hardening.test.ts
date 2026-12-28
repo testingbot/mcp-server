@@ -166,6 +166,7 @@ describe("http-app batch cap, rate limit, and case-insensitive Bearer", () => {
     return createHostedApp({
       resourceUrl: "https://mcp.testingbot.com/mcp",
       issuer: "https://testingbot.com",
+      apiBase: "https://api.testingbot.com",
       allowedHosts: ["mcp.testingbot.com"],
       introspector: {
         introspect: async (tok: string) =>
