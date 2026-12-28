@@ -177,10 +177,10 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
     handOffToUser: {
       name: "handOffToUser",
       description:
-        "Hand the session to the signed-in person for a step only they should do: signing in, a CAPTCHA, a 2FA code, a payment, a consent screen. They type passwords, codes and card numbers on the device itself, so none of it passes through the chat. action 'start' returns a dashboard link and the steps for the person, and pauses the tools that act on the session (screenshots and reading the screen keep working); action 'resume', once the person is done, gives control back.",
+        "Hand the session to the signed-in person for a step only they should do: signing in, a CAPTCHA, a 2FA code, a payment, a consent screen. They type passwords, codes and card numbers on the device itself, so none of it passes through the chat. action 'start' returns a dashboard link and the steps for the person, and pauses the tools that act on the session (screenshots and reading the screen keep working); action 'resume', once the person is done, gives control back. action 'refresh' is for the live-view panel's Refresh button: it renews the panel's link and never changes who has control.",
       schema: {
         sessionId: ctx.sessionIdArg,
-        action: z.enum(["start", "resume"]),
+        action: z.enum(["start", "resume", "refresh"]),
         reason: z
           .enum(["login", "captcha", "2fa", "payment", "other"])
           .optional()
@@ -208,6 +208,21 @@ export function addLiveViewTools(ctx: SessionContext): Record<string, SessionToo
             `You have control again (the user had it for ${mins} min). Check the screen before carrying on.`,
             {}
           );
+        }
+        // The panel's Refresh: a new link for the mode the session is in now.
+        // It must not start a handoff (the model may have resumed since the
+        // panel was drawn) nor reset the reason and time of a running one.
+        if (args.action === "refresh") {
+          const active = Boolean(data.handoff);
+          const panel = await panelData(e, ctx, active ? "control" : "view");
+          return {
+            ...text(
+              active
+                ? "The live-view panel was refreshed. The user still has control."
+                : "The live-view panel was refreshed (view-only). The session is not handed over."
+            ),
+            _meta: { [PANEL_META_KEY]: panel },
+          };
         }
         const reason = HANDOFF_STEP[args.reason] ? String(args.reason) : "other";
         data.handoff = { reason, since: ctx.now() } satisfies Handoff;

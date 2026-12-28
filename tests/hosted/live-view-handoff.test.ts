@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { SessionRegistry, addSessionTools } from "../../src/hosted/session-tools.js";
 import { hostedToolPolicy } from "../../src/hosted/tool-policy.js";
+import { PANEL_META_KEY } from "../../src/hosted/live-view-panel.js";
 
 async function setup(lookup: (sid: string) => Promise<any> = async () => 777) {
   const shot = (
@@ -189,5 +190,38 @@ describe("handOffToUser", () => {
     expect(
       textOf(await s.tools.handOffToUser.handler({ sessionId: s.sessionId, action: "resume" }))
     ).toMatch(/was not handed over/);
+  });
+
+  it("the panel's refresh renews the link without changing who has control", async () => {
+    const s = await setup();
+    const panelOf = (r: any) => r._meta[PANEL_META_KEY];
+    const refresh = () =>
+      s.tools.handOffToUser.handler({ sessionId: s.sessionId, action: "refresh" });
+    const statusOf = async () =>
+      JSON.parse(
+        textOf(await s.tools.getSessionStatus.handler({ sessionId: s.sessionId })).split(
+          " Screenshot"
+        )[0]
+      );
+
+    await s.tools.handOffToUser.handler({
+      sessionId: s.sessionId,
+      action: "start",
+      reason: "login",
+    });
+    s.advance(2 * 60_000);
+    // During a handoff: still a control panel, same reason, clock not reset.
+    expect(panelOf(await refresh()).mode).toBe("control");
+    expect((await statusOf()).userHasControl).toMatch(/since 2 min \(login\)/);
+
+    await s.tools.handOffToUser.handler({ sessionId: s.sessionId, action: "resume" });
+    // After the agent resumed: a stale panel's Refresh must not hand over again.
+    const after = await refresh();
+    expect(panelOf(after).mode).toBe("view");
+    expect(textOf(after)).toMatch(/not handed over/);
+    expect((await statusOf()).userHasControl).toBeUndefined();
+    expect(textOf(await s.tools.tap.handler({ sessionId: s.sessionId, x: 1, y: 1 }))).not.toMatch(
+      /user has control/
+    );
   });
 });

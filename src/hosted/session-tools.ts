@@ -272,14 +272,18 @@ export class SessionRegistry {
   }
 
   async activeFor(owner: string): Promise<Entry[]> {
-    const idleCutoff = this.opts.now() - IDLE_TIMEOUT_S * 1000;
-    const all: { state: string; lastUsed: number; owner: string }[] = this.opts.store
+    const now = this.opts.now();
+    const idleCutoff = now - IDLE_TIMEOUT_S * 1000;
+    const startCutoff = now - (this.opts.sessionStartTimeoutMs + 60_000);
+    const all: { state: string; startedAt: number; lastUsed: number; owner: string }[] = this.opts
+      .store
       ? await this.opts.store.listOwner(owner)
       : [...this.entries.values()];
     return all.filter(
       (e) =>
         e.owner === owner &&
-        (e.state === "starting" || (e.state === "ready" && e.lastUsed > idleCutoff))
+        ((e.state === "starting" && e.startedAt > startCutoff) ||
+          (e.state === "ready" && e.lastUsed > idleCutoff))
     ) as Entry[];
   }
 
@@ -316,10 +320,12 @@ export class SessionRegistry {
   // passed). The store expires its copies on its own.
   prune() {
     const now = this.opts.now();
+    const startMax = this.opts.sessionStartTimeoutMs + 60_000;
     for (const [k, e] of this.entries) {
       const idle = now - e.lastUsed > IDLE_TIMEOUT_S * 1000 + 60_000;
       const old = now - e.startedAt > maxMinutesOf(e) * 60_000 + 60_000;
-      if (e.state !== "starting" && (idle || old)) this.entries.delete(k);
+      const stuckStart = e.state === "starting" && !e.pending && now - e.startedAt > startMax;
+      if (stuckStart || (e.state !== "starting" && (idle || old))) this.entries.delete(k);
     }
   }
 }
@@ -555,7 +561,7 @@ for (const el of document.querySelectorAll(sel)) {
   if (el.getAttribute('aria-expanded') === 'true') flags.push('expanded');
   let value = null;
   if (isField && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'button') value = t === 'password' ? (el.value ? '(hidden)' : '') : String(el.value || '').slice(0, 60);
-  out.push({ n, tag: el.tagName.toLowerCase(), type: t || el.getAttribute('role') || '', label: t === 'password' ? (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || 'password') : label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), st: flags, value });
+  out.push({ n, el, tag: el.tagName.toLowerCase(), type: t || el.getAttribute('role') || '', label: t === 'password' ? (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || 'password') : label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), st: flags, value });
   if (out.length >= max) break;
 }
 return { elements: out, title: document.title, url: location.href, vw: innerWidth, vh: innerHeight };
@@ -766,8 +772,9 @@ export function addSessionTools(
       if (ids.length === 0) throw new Error(`No element matches ${args.using} "${args.value}".`);
       let webId: string | undefined;
       for (const candidate of ids.slice(0, 10)) {
+        const enc = encodeURIComponent(candidate);
         const shown = await hub
-          .request("GET", hub.s(id, `/element/${candidate}/displayed`))
+          .request("GET", hub.s(id, `/element/${enc}/displayed`))
           .catch(() => true);
         if (!shown) continue;
         if (!preferInput) {
@@ -776,7 +783,7 @@ export function addSessionTools(
         }
         // A label and its field can share an accessibility id: type into the field.
         const tag = String(
-          (await hub.request("GET", hub.s(id, `/element/${candidate}/name`)).catch(() => "")) ?? ""
+          (await hub.request("GET", hub.s(id, `/element/${enc}/name`)).catch(() => "")) ?? ""
         );
         if (INPUT_TAG.test(tag)) {
           webId = candidate;
@@ -1109,6 +1116,18 @@ export function addSessionTools(
           } catch {
             /* statistics never break a session */
           }
+          // If stopSession ran on another process while hub.newSession() was
+          // in flight, delete the newly created hub session instead of
+          // overwriting the store back to "ready".
+          if (registry.shared && e.state === "ready" && e.hubSessionId) {
+            const latest = await registry.opts.store?.load(e.owner, e.handle).catch(() => null);
+            if (latest?.state === "stopped") {
+              await hub
+                .request("DELETE", `/session/${encodeURIComponent(e.hubSessionId)}`)
+                .catch(() => null);
+              e.state = "stopped";
+            }
+          }
           await registry.save(e).catch((err) => {
             logger.warn(`session store: saving a started session failed: ${err?.message ?? err}`);
           });
@@ -1120,7 +1139,15 @@ export function addSessionTools(
         registry.opts.startProgressMs,
         extra
       );
-      return statusResult(e, p.auth);
+      const res = await statusResult(e, p.auth);
+      if (e.state === "ready") {
+        await registry.save(e).catch((err) => {
+          logger.warn(
+            `session store: saving initial screenshot scale failed: ${err?.message ?? err}`
+          );
+        });
+      }
+      return res;
     },
   };
 
@@ -1301,14 +1328,18 @@ export function addSessionTools(
         lines.push(`Page: ${page?.title ?? ""} ${page?.url ?? ""}`);
         for (const el of page?.elements ?? []) {
           const key = `e${el.n}`;
-          const found = await hub
-            .request("POST", hub.s(id, "/element"), {
-              using: "css selector",
-              value: `[data-tbmcp="${el.n}"]`,
-            })
-            .catch(() => null);
+          let webId = elementId(el.el) ?? undefined;
+          if (!webId) {
+            const found = await hub
+              .request("POST", hub.s(id, "/element"), {
+                using: "css selector",
+                value: `[data-tbmcp="${el.n}"]`,
+              })
+              .catch(() => null);
+            webId = elementId(found) ?? undefined;
+          }
           e.elements.set(key, {
-            webId: elementId(found) ?? undefined,
+            webId,
             x: el.x,
             y: el.y,
             label: el.label || el.tag,
@@ -1425,7 +1456,7 @@ export function addSessionTools(
         if (e.kind === "mobile-browser" && e.platform === "android") {
           await closeAndroidKeyboard(hub, id, webId);
         }
-        await hub.request("POST", hub.s(id, `/element/${webId}/click`));
+        await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(webId)}/click`));
       } else {
         await pointer(hub, id, e.kind, [
           { type: "pointerMove", duration: 0, x: t.x, y: t.y, origin: "viewport" },
@@ -1434,34 +1465,41 @@ export function addSessionTools(
           { type: "pointerUp", button: 0 },
         ]);
       }
-      return afterAction(e, hub, id, `Tapped ${t.label}.`, args);
+      const shownLabel = args.elementId
+        ? fenceUntrusted(t.label, e.kind === "native" ? "app" : "page")
+        : t.label;
+      return afterAction(e, hub, id, `Tapped ${shownLabel}.`, args);
     },
   };
 
   // WebDriver clear, then backspaces for drivers where clear does nothing
   // (XCUITest number pads). Fails loudly rather than appending to old text.
   async function clearField(e: Entry, hub: HubClient, id: string, webId: string) {
-    await hub.request("POST", hub.s(id, `/element/${webId}/clear`)).catch(() => null);
+    const enc = encodeURIComponent(webId);
+    await hub.request("POST", hub.s(id, `/element/${enc}/clear`)).catch(() => null);
     // What the field holds: a DOM property in a browser, the value attribute in
     // XCUITest (its text is the label), the text in UiAutomator2.
     const path =
       e.kind !== "native"
-        ? `/element/${webId}/property/value`
+        ? `/element/${enc}/property/value`
         : e.platform === "ios"
-          ? `/element/${webId}/attribute/value`
-          : `/element/${webId}/text`;
+          ? `/element/${enc}/attribute/value`
+          : `/element/${enc}/text`;
     const current = async () =>
       String((await hub.request("GET", hub.s(id, path)).catch(() => "")) ?? "");
     let left = await current();
     if (!left) return;
     const backspaces = "\uE003".repeat(Math.min(left.length + 2, 200));
-    await hub.request("POST", hub.s(id, `/element/${webId}/value`), {
+    await hub.request("POST", hub.s(id, `/element/${enc}/value`), {
       text: backspaces,
       value: [...backspaces],
     });
     left = await current();
-    if (left)
-      throw new Error(`Could not clear the field; it still contains "${left.slice(0, 40)}".`);
+    if (left) {
+      throw new Error(
+        `Could not clear the field; it still contains ${fenceUntrusted(left.slice(0, 40), e.kind === "native" ? "app" : "page")}.`
+      );
+    }
   }
 
   tools.typeText = {
@@ -1500,7 +1538,7 @@ export function addSessionTools(
       const value = String(args.text) + (args.submit ? "" : "");
       if (webId) {
         if (args.clear) await clearField(e, hub, id, webId);
-        await hub.request("POST", hub.s(id, `/element/${webId}/value`), {
+        await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(webId)}/value`), {
           text: value,
           value: [...value],
         });
@@ -1643,7 +1681,7 @@ export function addSessionTools(
             await hub.request("GET", hub.s(id, "/element/active")).catch(() => null)
           );
           if (!active) return fail("No field has focus to press Enter in.");
-          await hub.request("POST", hub.s(id, `/element/${active}/value`), {
+          await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(active)}/value`), {
             text: "\n",
             value: ["\n"],
           });
@@ -1806,6 +1844,7 @@ export function addSessionTools(
         await persist();
         return out;
       } catch (err) {
+        if (!isEndedSession(err)) await persist();
         if (
           err instanceof HubError &&
           (err.error === "stale element reference" || /stale element/i.test(err.message))
