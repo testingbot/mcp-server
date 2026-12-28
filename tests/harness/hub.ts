@@ -376,7 +376,9 @@ export async function startHub(opts: { chromedriverUrl?: string } = {}) {
       const r = await proxy(req.method ?? "GET", path, body);
       res.writeHead(r.status, { "Content-Type": "application/json" }).end(JSON.stringify(r.json));
     } catch (e: any) {
-      err(res, 500, "unknown error", String(e?.message ?? e));
+      // The detail stays in this process; the response gets a fixed message.
+      console.error("fake hub:", req.method, req.url, e);
+      err(res, 500, "unknown error", "The fake hub failed to handle this command");
     }
   });
 

@@ -16,7 +16,9 @@
 // profiles against both (set SANDBOX_AUTHZ=rails for the Rails run).
 import express, { type Request, type Response } from "express";
 import { createHash, randomBytes } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import { lookup } from "node:dns/promises";
+import https from "node:https";
+import { BlockList, type AddressInfo } from "node:net";
 import type http from "node:http";
 
 export const SCOPES = ["mcp:read", "mcp:write", "offline_access"] as const;
@@ -27,6 +29,88 @@ const REFRESH_GRACE_MS = 60_000;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
 export const API_AUDIENCE = "https://api.testingbot.com";
+const CIMD_MAX_BYTES = 64 * 1024;
+
+// Addresses a client metadata document may not be fetched from: loopback,
+// private, link-local (cloud metadata), CGNAT, multicast and reserved ranges.
+const NON_PUBLIC = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 3],
+] as const)
+  NON_PUBLIC.addSubnet(net, bits, "ipv4");
+// IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) are matched by the IPv4 rules.
+for (const [net, bits] of [
+  ["::", 127],
+  ["64:ff9b::", 96],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+] as const)
+  NON_PUBLIC.addSubnet(net, bits, "ipv6");
+export const isPublicAddress = (address: string, family: number) =>
+  !NON_PUBLIC.check(address, family === 6 ? "ipv6" : "ipv4");
+
+// GET a Client ID Metadata Document the way the web app does: https only, the
+// host must resolve to public addresses only, the connection goes to the
+// address that was checked (no second DNS answer), no redirects, 5 s, 64 KB.
+export async function fetchClientDocument(id: string): Promise<unknown> {
+  const u = new URL(id);
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  const addresses = await lookup(u.hostname.replace(/^\[|\]$/g, ""), { all: true });
+  if (!addresses.length || !addresses.every((a) => isPublicAddress(a.address, a.family)))
+    return null;
+  const pinned = addresses[0];
+  return new Promise((resolve) => {
+    const req = https.get(
+      {
+        host: u.hostname,
+        servername: u.hostname,
+        port: u.port || 443,
+        path: u.pathname + u.search,
+        headers: { Accept: "application/json" },
+        timeout: 5000,
+        lookup: (_host, options, cb) =>
+          options.all
+            ? (cb as any)(null, [pinned])
+            : (cb as any)(null, pinned.address, pinned.family),
+      },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          return resolve(null);
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (c: Buffer) => {
+          size += c.length;
+          if (size > CIMD_MAX_BYTES) {
+            req.destroy();
+            return resolve(null);
+          }
+          chunks.push(c);
+        });
+        res.on("end", () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(null));
+  });
+}
 
 export interface DevUser {
   id: string;
@@ -130,7 +214,10 @@ const site = (u: string) => {
   const x = new URL(u);
   if (isLoopback(x)) return "loopback";
   const labels = x.hostname.toLowerCase().split(".");
-  const cc2 = labels.length > 2 && labels.at(-1)!.length === 2 && /^(co|com|net|org|ac|gov|edu)$/.test(labels.at(-2)!);
+  const cc2 =
+    labels.length > 2 &&
+    labels.at(-1)!.length === 2 &&
+    /^(co|com|net|org|ac|gov|edu)$/.test(labels.at(-2)!);
   return labels.slice(cc2 ? -3 : -2).join(".");
 };
 
@@ -268,7 +355,7 @@ export async function startDevAuthz(opts: DevAuthzOptions) {
     const cached = clients.get(id);
     if (cached) return cached;
     try {
-      const doc = (await (opts.fetchDocument ?? defaultFetch)(id)) as Record<string, any>;
+      const doc = (await (opts.fetchDocument ?? fetchClientDocument)(id)) as Record<string, any>;
       if (!doc || doc.client_id !== id) return null;
       const methods = [
         doc.token_endpoint_auth_method ?? "none",
@@ -288,10 +375,6 @@ export async function startDevAuthz(opts: DevAuthzOptions) {
     } catch {
       return null;
     }
-  }
-  async function defaultFetch(url: string) {
-    const r = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
-    return r.ok ? r.json() : null;
   }
 
   // Validates an authorization request. Errors before the redirect URI is
@@ -326,7 +409,8 @@ export async function startDevAuthz(opts: DevAuthzOptions) {
   };
   const callback = (redirect: string, params: Record<string, string | undefined>) => {
     const u = new URL(redirect);
-    for (const [k, v] of Object.entries({ ...params, iss: issuer })) if (v) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({ ...params, iss: issuer }))
+      if (v) u.searchParams.set(k, v);
     return u.toString();
   };
 
@@ -345,7 +429,12 @@ export async function startDevAuthz(opts: DevAuthzOptions) {
       });
       return void res.status(400).type("html").send(errorPage(err));
     }
-    emit({ type: "authorize", client: flow.client, scopes: flow.scopes, redirect_uri: flow.redirect });
+    emit({
+      type: "authorize",
+      client: flow.client,
+      scopes: flow.scopes,
+      redirect_uri: flow.redirect,
+    });
     if (opts.autoApprove) return decide(res, q, flow, opts.autoApprove, true);
     res.type("html").send(consentPage(q, flow.client, flow.scopes, flow.redirect));
   });
@@ -436,8 +525,18 @@ export async function startDevAuthz(opts: DevAuthzOptions) {
           return fail("invalid_request");
         if (b.audience !== API_AUDIENCE) return fail("invalid_target");
         const t = tokens.get(digest(b.subject_token ?? ""));
-        if (!t || t.kind !== "access" || t.revoked || t.grant.revoked || t.exp < now() || t.exchanged)
-          return (emit({ type: "exchange", sub: "?", error: "invalid_grant" }), fail("invalid_grant"));
+        if (
+          !t ||
+          t.kind !== "access" ||
+          t.revoked ||
+          t.grant.revoked ||
+          t.exp < now() ||
+          t.exchanged
+        )
+          return (
+            emit({ type: "exchange", sub: "?", error: "invalid_grant" }),
+            fail("invalid_grant")
+          );
         const asked = String(b.scope ?? "")
           .split(/\s+/)
           .filter(Boolean);
@@ -458,7 +557,13 @@ export async function startDevAuthz(opts: DevAuthzOptions) {
         if (!c || c.exp < Date.now()) return fail("invalid_grant");
         if (c.client_id !== client.client_id || c.redirect_uri !== b.redirect_uri)
           return fail("invalid_grant");
-        if (b64url(createHash("sha256").update(b.code_verifier ?? "").digest()) !== c.challenge)
+        if (
+          b64url(
+            createHash("sha256")
+              .update(b.code_verifier ?? "")
+              .digest()
+          ) !== c.challenge
+        )
           return fail("invalid_grant");
         if (b.resource && b.resource !== opts.resourceUrl) return fail("invalid_target");
         const grant: Grant = {
@@ -601,10 +706,25 @@ h1{font-size:1.4rem}.muted{color:#5c677d;font-size:.9rem}fieldset{border:1px sol
     usage,
     // A ready-made access token, for clients set up with a static header
     // (curl, `claude -p --mcp-config`, Codex bearer_token_env_var).
-    issueToken(userId = "1001", scopes: string[] = ["mcp:read", "mcp:write"], clientName = "sandbox token") {
+    issueToken(
+      userId = "1001",
+      scopes: string[] = ["mcp:read", "mcp:write"],
+      clientName = "sandbox token"
+    ) {
       const user = DEV_USERS.find((u) => u.id === userId) ?? DEV_USERS[0];
-      const client: Client = { client_id: `tbc_static_${userId}`, kind: "dcr", client_name: clientName, redirect_uris: [] };
-      const grant: Grant = { id: ++grantSeq, user, client, scopes: effectiveScopes(user, scopes), revoked: false };
+      const client: Client = {
+        client_id: `tbc_static_${userId}`,
+        kind: "dcr",
+        client_name: clientName,
+        redirect_uris: [],
+      };
+      const grant: Grant = {
+        id: ++grantSeq,
+        user,
+        client,
+        scopes: effectiveScopes(user, scopes),
+        revoked: false,
+      };
       return mint(grant, opts.resourceUrl, grant.scopes, false).access;
     },
     // Revoke everything a user holds (simulates "disconnect" in the account).

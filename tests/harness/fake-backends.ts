@@ -19,6 +19,15 @@ async function listen(server: http.Server) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+// The host of an audience URL ("" when it is not a URL).
+function hostOf(aud: string): string {
+  try {
+    return new URL(aud).hostname;
+  } catch {
+    return "";
+  }
+}
+
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
     let s = "";
@@ -55,7 +64,7 @@ export async function startFakeAuthz(secret: string, expectedHost: string) {
       const subject = b.get("subject_token") ?? "";
       const t = tokens.get(subject);
       // Only active tokens for the MCP resource can be exchanged.
-      if (!t || t.active === false || !t.aud || t.aud.includes("api.testingbot.com"))
+      if (!t || t.active === false || !t.aud || hostOf(t.aud) === "api.testingbot.com")
         return void res.writeHead(400).end('{"error":"invalid_grant"}');
       const issued = `tbo_at_exchanged_${Math.random().toString(36).slice(2)}`;
       tokens.set(issued, { ...t, aud: b.get("audience") ?? "" });
