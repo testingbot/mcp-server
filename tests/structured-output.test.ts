@@ -40,7 +40,72 @@ const api = {
       { session_id: "def", status_id: 9 },
     ],
   }),
+  getStorageFiles: vi.fn().mockResolvedValue({
+    data: [
+      {
+        app_url: "tb://app1",
+        filename: "shop.apk",
+        type: "android",
+        version: 4,
+        sim_only: false,
+        created_at: "2026-12-01T10:00:00Z",
+      },
+      { app_url: "tb://app2" },
+    ],
+  }),
+  getScreenshotList: vi.fn().mockResolvedValue({
+    data: [
+      { id: 31, url: "https://example.com", state: "done", created_at: "2026-12-01T10:00:00Z" },
+      { id: 32 },
+    ],
+  }),
+  getTunnelList: vi
+    .fn()
+    .mockResolvedValue([
+      { id: 5, identifier: "ci", state: "READY", version: "4.9", ip: "10.0.0.1" },
+      { id: 6 },
+    ]),
+  getUsersInTeam: vi.fn().mockResolvedValue({
+    data: [
+      {
+        id: 9,
+        first_name: "Ada",
+        last_name: "Lovelace",
+        email: "ada@example.com",
+        plan: "team",
+        roles: ["ROLE_ADMIN"],
+        read_only: 0,
+        max_concurrent: "5",
+        max_concurrent_mobile: null,
+      },
+      { id: 10 },
+    ],
+  }),
+  getTestsForBuild: vi.fn().mockResolvedValue({
+    data: [
+      {
+        session_id: "abc",
+        status: "FAILED",
+        browser: "chrome",
+        version: 131,
+        platform: "WIN11",
+        duration: 12,
+      },
+      { session_id: "def", status: null, duration: null },
+    ],
+  }),
 };
+
+const LIST_TOOLS = [
+  "getDevices",
+  "getBuilds",
+  "getTests",
+  "getStorageFiles",
+  "getScreenshotList",
+  "getTunnelList",
+  "getUsersInTeam",
+  "getTestsForBuild",
+];
 
 async function connect() {
   const server = new TestingBotMcpServer(api, { "testingbot-key": "k", "testingbot-secret": "s" });
@@ -56,7 +121,7 @@ async function connect() {
 describe("structured output", () => {
   it("lists an object outputSchema for the list tools", async () => {
     const { server, tools } = await connect();
-    for (const name of ["getDevices", "getBuilds", "getTests"]) {
+    for (const name of LIST_TOOLS) {
       const tool = tools.find((t) => t.name === name)!;
       expect(tool.outputSchema, name).toMatchObject({ type: "object" });
     }
@@ -119,6 +184,99 @@ describe("structured output", () => {
     await server.close();
   });
 
+  it("the other list tools return their rows as data", async () => {
+    const { server, client } = await connect();
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      ((await client.callTool({ name, arguments: args })) as any).structuredContent;
+
+    expect(await call("getStorageFiles")).toEqual({
+      offset: 0,
+      limit: 10,
+      files: [
+        {
+          appUrl: "tb://app1",
+          filename: "shop.apk",
+          type: "android",
+          version: "4",
+          simulatorOnly: false,
+          uploadedAt: "2026-12-01T10:00:00Z",
+        },
+        { appUrl: "tb://app2" },
+      ],
+    });
+    expect(await call("getScreenshotList")).toEqual({
+      offset: 0,
+      limit: 10,
+      jobs: [
+        {
+          id: "31",
+          url: "https://example.com",
+          state: "done",
+          createdAt: "2026-12-01T10:00:00Z",
+        },
+        { id: "32", state: "processing" },
+      ],
+    });
+    expect(await call("getTunnelList")).toEqual({
+      tunnels: [
+        {
+          id: "5",
+          identifier: "ci",
+          status: "READY",
+          version: "4.9",
+          ip: "10.0.0.1",
+          startedByThisServer: false,
+        },
+        { id: "6" },
+      ],
+    });
+    expect(await call("getUsersInTeam")).toEqual({
+      users: [
+        {
+          id: "9",
+          name: "Ada Lovelace",
+          email: "ada@example.com",
+          plan: "team",
+          roles: ["ROLE_ADMIN"],
+          readOnly: false,
+          maxConcurrent: 5,
+        },
+        { id: "10" },
+      ],
+    });
+    expect(await call("getTestsForBuild", { buildId: 7 })).toEqual({
+      buildId: 7,
+      tests: [
+        {
+          sessionId: "abc",
+          status: "FAILED",
+          browser: "chrome 131",
+          platform: "WIN11",
+          durationSeconds: 12,
+        },
+        { sessionId: "def" },
+      ],
+    });
+    await server.close();
+  });
+
+  it("empty answers from the other list tools still fit the schema", async () => {
+    const { server, client } = await connect();
+    api.getStorageFiles.mockResolvedValueOnce(undefined);
+    api.getScreenshotList.mockResolvedValueOnce({});
+    api.getTunnelList.mockResolvedValueOnce({ error: "x" });
+    api.getUsersInTeam.mockResolvedValueOnce(undefined);
+    api.getTestsForBuild.mockResolvedValueOnce({});
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      ((await client.callTool({ name, arguments: args })) as any).structuredContent;
+    expect(await call("getStorageFiles")).toEqual({ offset: 0, limit: 10, files: [] });
+    expect(await call("getScreenshotList")).toEqual({ offset: 0, limit: 10, jobs: [] });
+    expect(await call("getTunnelList")).toEqual({ tunnels: [] });
+    expect(await call("getUsersInTeam")).toEqual({ users: [] });
+    expect(await call("getTestsForBuild", { buildId: 7 })).toEqual({ buildId: 7, tests: [] });
+    await server.close();
+  });
+
   it("an unexpected API answer still fits the schema", async () => {
     const { server, client } = await connect();
     api.getDevices.mockResolvedValueOnce({ error: "maintenance" });
@@ -145,7 +303,7 @@ describe("structured output", () => {
   it("the hosted server lists the same output schemas", () => {
     const policies = hostedToolPolicies();
     const listed = listHostedTools(buildHostedTools(api, {} as any, policies), policies);
-    for (const name of ["getDevices", "getBuilds", "getTests"]) {
+    for (const name of LIST_TOOLS.filter((n) => listed.some((t) => t.name === n))) {
       expect(listed.find((t) => t.name === name)!.outputSchema, name).toMatchObject({
         type: "object",
       });

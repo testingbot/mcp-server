@@ -206,12 +206,41 @@ export default function addStorageTools(server: any, testingBotApi: any, config:
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            offset,
+            limit,
+            files: files.map((file: any) => ({
+              appUrl: String(file.app_url),
+              ...(file.filename ? { filename: String(file.filename) } : {}),
+              ...(file.type ? { type: String(file.type) } : {}),
+              ...(file.version ? { version: String(file.version) } : {}),
+              ...(file.sim_only !== undefined && file.sim_only !== null
+                ? { simulatorOnly: Boolean(file.sim_only) }
+                : {}),
+              ...(file.created_at ? { uploadedAt: String(file.created_at) } : {}),
+            })),
+          },
         };
       } catch (error) {
         return handleMCPError("getStorageFiles", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getStorageFiles.outputSchema = {
+    offset: z.number(),
+    limit: z.number(),
+    files: z.array(
+      z.object({
+        appUrl: z.string().describe("The `tb://` app URL, to use as the app of a session."),
+        filename: z.string().optional(),
+        type: z.string().optional(),
+        version: z.string().optional(),
+        simulatorOnly: z.boolean().optional(),
+        uploadedAt: z.string().optional(),
+      })
+    ),
+  };
 
   tools.deleteStorageFile = server.tool(
     "deleteStorageFile",
