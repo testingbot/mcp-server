@@ -1,5 +1,6 @@
 import { homedir } from "os";
 import { join } from "path";
+import { randomBytes } from "crypto";
 import {
   existsSync,
   readFileSync,
@@ -8,6 +9,7 @@ import {
   chmodSync,
   renameSync,
   statSync,
+  unlinkSync,
 } from "fs";
 
 // On-disk credential store for the TestingBot MCP server.
@@ -51,7 +53,7 @@ export function activeProfile(): string {
 // Parse an INI document into { profile: { key: value } }. Tolerates comments
 // (`#` / `;`), blank lines, and values containing `=`.
 export function parseCredentialsIni(text: string): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
+  const out: Record<string, Record<string, string>> = Object.create(null);
   let current: string | null = null;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
@@ -59,7 +61,7 @@ export function parseCredentialsIni(text: string): Record<string, Record<string,
     const section = /^\[(.+)\]$/.exec(line);
     if (section) {
       current = section[1].trim();
-      out[current] = {};
+      out[current] ??= Object.create(null);
       continue;
     }
     if (!current) continue;
@@ -88,7 +90,7 @@ export function loadFromCredentialsFile(profile: string = activeProfile()): Cred
     return null;
   }
   const parsed = parseCredentialsIni(text);
-  const p = parsed[profile];
+  const p = Object.hasOwn(parsed, profile) ? parsed[profile] : undefined;
   if (!p?.key || !p?.secret) return null;
   return { key: p.key, secret: p.secret };
 }
@@ -131,7 +133,8 @@ function writeLegacyCredentialFile(dir: string, creds: DeviceCredentials): strin
         `TESTINGBOT_CONFIG_DIR to a separate directory for this profile. ${dir} was not changed.`
     );
   }
-  const content = `${creds.client_key}:${creds.client_secret}\n`;
+  const sanitize = (s: string) => s.replace(/[\r\n]/g, "");
+  const content = `${sanitize(creds.client_key)}:${sanitize(creds.client_secret)}\n`;
   const previous = readFileSync(dir, "utf8");
   if (previous.trim() === content.trim()) return dir;
   writeFileAtomic(`${dir}.bak`, previous);
@@ -143,14 +146,27 @@ function writeLegacyCredentialFile(dir: string, creds: DeviceCredentials): strin
 // mode is ignored for an existing world-readable file), then rename over the
 // target, so the secret is never briefly world-readable.
 function writeFileAtomic(path: string, content: string): void {
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, content, { mode: 0o600 });
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
   try {
-    chmodSync(tmp, 0o600);
-  } catch {
-    // Best effort — chmod is a no-op / may be unsupported on some platforms.
+    try {
+      chmodSync(tmp, 0o600);
+    } catch {
+      // Best effort — chmod is a no-op / may be unsupported on some platforms.
+    }
+    renameSync(tmp, path);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* best effort cleanup */
+    }
+    throw err;
   }
-  renameSync(tmp, path);
+}
+
+function sanitizeLine(s: string): string {
+  return String(s).replace(/[\r\n]/g, "");
 }
 
 function serializeCredentialsIni(
@@ -159,11 +175,14 @@ function serializeCredentialsIni(
 ): string {
   const lines = [
     `# Written by @testingbot/mcp-server tb_login at ${new Date().toISOString()}`,
-    `# Account: ${accountEmail}`,
+    `# Account: ${sanitizeLine(accountEmail)}`,
   ];
   for (const [name, kv] of Object.entries(profiles)) {
-    lines.push(`[${name}]`);
-    for (const [k, v] of Object.entries(kv)) lines.push(`${k} = ${v}`);
+    const safeName = sanitizeLine(name).replace(/[[\]]/g, "");
+    lines.push(`[${safeName}]`);
+    for (const [k, v] of Object.entries(kv)) {
+      lines.push(`${sanitizeLine(k).replace(/=/g, "")} = ${sanitizeLine(v)}`);
+    }
     lines.push("");
   }
   return lines.join("\n");

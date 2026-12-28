@@ -49,7 +49,9 @@ const usable = (v: string | undefined) => {
 function flagValue(argv: string[], name: string): string | undefined {
   const i = argv.findIndex((a) => a === name || a.startsWith(`${name}=`));
   if (i < 0) return undefined;
-  return argv[i].includes("=") ? argv[i].slice(name.length + 1) : argv[i + 1];
+  if (argv[i].includes("=")) return argv[i].slice(name.length + 1);
+  const next = argv[i + 1];
+  return next && !next.startsWith("--") ? next : undefined;
 }
 
 // Throws on an unknown toolset name: a typo must not silently hide tools.
@@ -64,7 +66,7 @@ export function parseToolFilter(
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-    const unknown = names.filter((n) => !(n in TOOLSETS));
+    const unknown = names.filter((n) => !Object.hasOwn(TOOLSETS, n));
     if (unknown.length > 0) {
       throw new Error(
         `Unknown toolset${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. Valid toolsets: ${TOOLSET_NAMES.join(", ")}, or all.`

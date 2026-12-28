@@ -1,10 +1,8 @@
 import pino from "pino";
 import path from "path";
-import { fileURLToPath } from "url";
+import os from "os";
 import fs from "fs";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { credentialsDir } from "./credentials.js";
 
 // Check if debug logging is enabled via environment variable
 const debugToFile = process.env.TESTINGBOT_DEBUG === "true";
@@ -14,14 +12,27 @@ const isDevMode = process.env.NODE_ENV === "development" || process.argv.include
 const isHosted = process.argv.includes("--http");
 const logLevel = process.env.LOG_LEVEL || (isDevMode || debugToFile || isHosted ? "info" : "error");
 
-// Create logs directory if it doesn't exist and debug is enabled
+// Create logs directory in a user-writable location with restrictive permissions.
 let logFilePath: string | undefined;
 if (debugToFile) {
-  const logsDir = path.join(__dirname, "../../logs");
-  if (!fs.existsSync(logsDir)) {
-    fs.mkdirSync(logsDir, { recursive: true });
+  const candidates = [
+    path.join(credentialsDir(), "logs"),
+    path.join(os.tmpdir(), "testingbot-mcp-logs"),
+  ];
+  for (const logsDir of candidates) {
+    try {
+      fs.mkdirSync(logsDir, { recursive: true, mode: 0o700 });
+      try {
+        fs.chmodSync(logsDir, 0o700);
+      } catch {
+        /* best effort */
+      }
+      logFilePath = path.join(logsDir, "debug.log");
+      break;
+    } catch {
+      /* try next candidate */
+    }
   }
-  logFilePath = path.join(logsDir, `debug.log`);
 }
 
 // Redact known credential / sensitive fields from any logged object.
@@ -30,6 +41,10 @@ const redactPaths = [
   "*.api_secret",
   "*.apiKey",
   "*.apiSecret",
+  "*.client_secret",
+  "*.secret",
+  "*.token",
+  "*.access_token",
   "*.password",
   "*.authorization",
   "*.Authorization",
@@ -38,6 +53,12 @@ const redactPaths = [
   "args.localFilePath",
   "args.remoteUrl",
   "args.extra",
+  "args.env",
+  "args.text",
+  "args.value",
+  "args.headers",
+  "args.cookies",
+  "args.script",
   "headers.authorization",
 ];
 

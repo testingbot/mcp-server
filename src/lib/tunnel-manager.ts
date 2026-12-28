@@ -56,6 +56,7 @@ function isRunning(proc: TunnelProcessLike): boolean {
 export class TunnelManager {
   private tunnels = new Map<string, ManagedTunnel>();
   private starting = new Map<string, Promise<ManagedTunnel>>();
+  private closing = false;
 
   constructor(private readonly load: () => Promise<TunnelLauncherLike> = loadLauncher) {}
 
@@ -75,6 +76,9 @@ export class TunnelManager {
    * identifier. Resolves once the tunnel reports ready.
    */
   async start(options: StartTunnelOptions): Promise<{ tunnel: ManagedTunnel; reused: boolean }> {
+    if (this.closing) {
+      throw new Error("Server is shutting down; cannot start a new tunnel.");
+    }
     const identifier = options.tunnelIdentifier?.trim() || generateTunnelIdentifier();
 
     const existing = this.get(identifier);
@@ -98,6 +102,11 @@ export class TunnelManager {
       logger.info({ identifier }, "Starting TestingBot Tunnel");
       const proc = await launcher.downloadAndRunAsync(launcherOptions);
       const tunnel: ManagedTunnel = { identifier, startedAt: new Date(), process: proc };
+      if (this.closing) {
+        this.tunnels.set(identifier, tunnel);
+        await this.stop(identifier);
+        throw new Error("Server is shutting down; tunnel stopped.");
+      }
       this.tunnels.set(identifier, tunnel);
       logger.info({ identifier, pid: proc.pid }, "TestingBot Tunnel ready");
       return tunnel;
@@ -113,26 +122,62 @@ export class TunnelManager {
 
   /** Stop a tunnel this process started. Returns false if there is none by that identifier. */
   async stop(identifier: string): Promise<boolean> {
-    const tunnel = this.tunnels.get(identifier);
+    let tunnel = this.tunnels.get(identifier);
+    if (!tunnel && this.starting.has(identifier)) {
+      await Promise.allSettled([this.starting.get(identifier)]);
+      tunnel = this.tunnels.get(identifier);
+    }
     if (!tunnel) return false;
     this.tunnels.delete(identifier);
     if (!isRunning(tunnel.process)) return true;
 
     logger.info({ identifier }, "Stopping TestingBot Tunnel");
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
-      tunnel.process.close(() => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         resolve();
-      });
+      };
+      const timer = setTimeout(() => {
+        if (isRunning(tunnel.process) && typeof tunnel.process.pid === "number") {
+          try {
+            process.kill(tunnel.process.pid, "SIGKILL");
+          } catch {
+            /* process may have already exited */
+          }
+        }
+        done();
+      }, CLOSE_TIMEOUT_MS);
+      timer.unref?.();
+      try {
+        tunnel.process.close(done);
+      } catch {
+        done();
+      }
     });
     return true;
   }
 
   async stopAll(): Promise<void> {
-    // Let in-flight starts settle so a tunnel that becomes ready during shutdown
-    // is not left running.
-    await Promise.allSettled([...this.starting.values()]);
+    this.closing = true;
+    // Wait briefly for in-flight starts so a tunnel that becomes ready during
+    // shutdown is not left running, without hanging shutdown indefinitely.
+    if (this.starting.size > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled([...this.starting.values()]),
+          new Promise<void>((r) => {
+            timer = setTimeout(r, CLOSE_TIMEOUT_MS);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     await Promise.allSettled([...this.tunnels.keys()].map((id) => this.stop(id)));
   }
 }

@@ -49,12 +49,21 @@ async function main() {
 
   let shuttingDown = false;
   const shutdown = async (signal: string, exitCode = 0) => {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      if (signal === "SIGINT" || signal === "SIGTERM") process.exit(exitCode || 1);
+      return;
+    }
     shuttingDown = true;
     logger.info({ signal }, "Shutting down TestingBot MCP Server");
+    const forceExit = setTimeout(() => {
+      logger.warn({ signal }, "Shutdown timed out after 15s; forcing exit");
+      process.exit(exitCode || 1);
+    }, 15_000);
+    forceExit.unref();
     try {
       await mcpServer.close();
     } finally {
+      clearTimeout(forceExit);
       process.exit(exitCode);
     }
   };

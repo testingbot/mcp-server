@@ -33,7 +33,7 @@ const DEFAULT_EXPIRES_IN_S = 900; // Fallback flow lifetime when `expires_in` is
 // (TESTINGBOT_BASE_URL) set before launch is honored and tests aren't bound to
 // import-time evaluation.
 function baseUrl(): string {
-  return process.env.TESTINGBOT_BASE_URL ?? "https://testingbot.com";
+  return (process.env.TESTINGBOT_BASE_URL ?? "https://testingbot.com").replace(/\/+$/, "");
 }
 
 // How long a single `tb_login` call blocks waiting for the user before returning
@@ -78,23 +78,34 @@ function looksHeadless(): boolean {
   return false;
 }
 
+export function openBrowserCommand(
+  url: string,
+  platform: NodeJS.Platform = process.platform
+): { cmd: string; args: string[] } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  const safeUrl = parsed.toString();
+  if (platform === "darwin") return { cmd: "open", args: [safeUrl] };
+  if (platform === "win32") {
+    // Avoid `cmd /c start`: cmd.exe splits on `&` in query strings (breaking
+    // loopback URLs and risking command injection).
+    return { cmd: "rundll32", args: ["url.dll,FileProtocolHandler", safeUrl] };
+  }
+  return { cmd: "xdg-open", args: [safeUrl] };
+}
+
 // Open the user's default browser. Best-effort and non-fatal — the URL is always
 // printed too, so a failure to spawn just means the user clicks the link.
 function openBrowser(url: string): void {
   try {
-    let cmd: string;
-    let args: string[];
-    if (process.platform === "darwin") {
-      cmd = "open";
-      args = [url];
-    } else if (process.platform === "win32") {
-      cmd = "cmd";
-      args = ["/c", "start", "", url];
-    } else {
-      cmd = "xdg-open";
-      args = [url];
-    }
-    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    const spec = openBrowserCommand(url);
+    if (!spec) return;
+    const child = spawn(spec.cmd, spec.args, { stdio: "ignore", detached: true });
     child.on("error", () => {
       /* command missing — ignore, the URL is shown to the user */
     });
@@ -464,7 +475,9 @@ async function completeLogin(
     user: { email: email ?? "unknown" },
   });
 
-  void reinitializeCredentialDependentTools(server);
+  // Wait briefly for automation tools to re-register so immediate follow-up
+  // tool calls see the updated credentials, without hanging login indefinitely.
+  await raceWithTimeout(reinitializeCredentialDependentTools(server), 10_000);
   logger.info({ email }, "TestingBot login succeeded");
 
   return textResult(
@@ -507,12 +520,12 @@ export default function addAuthTools(
   // Resumable state for this server instance.
   let activeFlow: ActiveFlow | null = null; // device-code flow
   let activeLoopback: ActiveLoopback | null = null; // loopback flow
-  // Synchronous sentinel: set before the (async) listener bind so two concurrent
-  // first-calls can't each bind a listener and leak one.
+  // Synchronous sentinels: set before async binds/starts so concurrent calls
+  // can't race and leak listeners or duplicate flows.
   let loopbackStarting = false;
-  // Set synchronously while a loopback success is being finalized so a concurrent
-  // re-call can't also complete it (double completeLogin / double automation
-  // re-register) or start a stray fresh flow. Checked at handler entry.
+  let deviceStarting = false;
+  // Set synchronously while a login success is being finalized so a concurrent
+  // re-call can't double-complete or start a stray fresh flow.
   let loginInProgress = false;
 
   async function finishLoopback(result: LoopbackResult) {
@@ -619,9 +632,17 @@ export default function addAuthTools(
   }
 
   async function beginDevice(prefix = "") {
-    logger.info("Starting TestingBot device-authorization flow");
-    activeFlow = await startDeviceFlow();
-    return textResult(prefix + deviceInstructions(activeFlow));
+    if (deviceStarting) {
+      return textResult("A device login is already starting — run `tb_login` again in a moment.");
+    }
+    deviceStarting = true;
+    try {
+      logger.info("Starting TestingBot device-authorization flow");
+      activeFlow = await startDeviceFlow();
+      return textResult(prefix + deviceInstructions(activeFlow));
+    } finally {
+      deviceStarting = false;
+    }
   }
 
   async function resumeDevice() {
@@ -635,11 +656,16 @@ export default function addAuthTools(
     switch (result.status) {
       case "approved":
         activeFlow = null;
-        return await completeLogin(server, testingBotApi, config, {
-          clientKey: result.creds.client_key,
-          clientSecret: result.creds.client_secret,
-          email: result.creds.user.email,
-        });
+        loginInProgress = true;
+        try {
+          return await completeLogin(server, testingBotApi, config, {
+            clientKey: result.creds.client_key,
+            clientSecret: result.creds.client_secret,
+            email: result.creds.user.email,
+          });
+        } finally {
+          loginInProgress = false;
+        }
       case "denied":
         activeFlow = null;
         return textResult(
@@ -704,6 +730,7 @@ export default function addAuthTools(
         if (activeLoopback && Date.now() < activeLoopback.expiresAt) {
           return await resumeLoopback();
         }
+        activeLoopback?.close();
         activeLoopback = null;
 
         if (activeFlow && Date.now() < activeFlow.expiresAt) {

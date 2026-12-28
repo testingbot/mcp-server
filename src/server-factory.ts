@@ -1,5 +1,7 @@
 import { serveStdio, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import {
+  ProtocolError,
+  ProtocolErrorCode,
   Server as McpServer,
   type ToolAnnotations,
   type Transport,
@@ -53,6 +55,7 @@ export class TestingBotMcpServer {
   private testingBotApi: any;
   private config: TestingBotConfig;
   private automation: AutomationHandle | null = null;
+  private reinitPromise: Promise<void> | null = null;
   private closing = false;
   private filter: ToolFilter;
   // Tool name -> the toolset it was registered under.
@@ -111,7 +114,7 @@ export class TestingBotMcpServer {
       const toolName = request.params.name;
       const toolArgs = request.params.arguments || {};
 
-      logger.info({ tool: toolName, args: toolArgs }, "Tool called");
+      logger.info({ tool: toolName, argKeys: Object.keys(toolArgs) }, "Tool called");
 
       return this.handleToolCall(toolName, toolArgs);
     });
@@ -192,18 +195,23 @@ export class TestingBotMcpServer {
   // Dispatch a single tool call, applying the degraded-mode credential gate.
   // Extracted from the request handler so the gate is unit-testable.
   public async handleToolCall(toolName: string, toolArgs: any): Promise<any> {
-    const tool = this.tools[toolName];
+    const tool = Object.hasOwn(this.tools, toolName) ? this.tools[toolName] : undefined;
     if (!tool) {
-      throw new Error(`Tool not found: ${toolName}`);
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool not found: ${toolName}`);
     }
     const filtered = this.filtered(tool);
     if (filtered) return { content: [{ type: "text", text: filtered }], isError: true };
 
-    // Degraded mode: with no credentials yet, every tool except the device-auth
-    // flow reports how to authenticate instead of failing with an opaque API
-    // error. Checked per-call so it clears the moment tb_login writes
-    // credentials (which mutates this.config) — no restart required.
-    if (toolName !== "tb_login" && !this.hasCredentials()) {
+    // Degraded mode: with no credentials yet, every tool that calls TestingBot
+    // reports how to authenticate instead of failing with an opaque API error.
+    // Local-only tools (tb_login, maestroCheatSheet, listTestFiles, setupTestingBot)
+    // work without credentials. Checked per-call so it clears immediately after tb_login.
+    const localOnly =
+      toolName === "tb_login" ||
+      toolName === "maestroCheatSheet" ||
+      toolName === "listTestFiles" ||
+      toolName === "setupTestingBot";
+    if (!localOnly && !this.hasCredentials()) {
       return {
         content: [
           {
@@ -252,6 +260,15 @@ export class TestingBotMcpServer {
   // failures here must not break the login that just succeeded.
   public async reinitializeAfterLogin(): Promise<void> {
     if (this.closing || !this.wantsAutomation()) return;
+    if (this.reinitPromise) return this.reinitPromise;
+    this.reinitPromise = this.doReinitializeAfterLogin().finally(() => {
+      this.reinitPromise = null;
+    });
+    return this.reinitPromise;
+  }
+
+  private async doReinitializeAfterLogin(): Promise<void> {
+    if (this.closing || !this.wantsAutomation()) return;
     try {
       // Spawn the new automation handle into a local FIRST so this.automation is
       // never null mid-flight (which would let a concurrent close() skip shutting
@@ -267,6 +284,13 @@ export class TestingBotMcpServer {
       }
 
       this.automation = next;
+      // Remove stale automation tools before installing the new set.
+      for (const [name, ts] of [...this.toolsetOf.entries()]) {
+        if (ts === "automation") {
+          delete this.tools[name];
+          this.toolsetOf.delete(name);
+        }
+      }
       this.addTools(next.tools, "automation");
       if (previous) await previous.shutdown();
 
@@ -324,9 +348,14 @@ export class TestingBotMcpServer {
   private async registerAutomationTools() {
     // With the automation toolset off there is nothing to proxy, so the
     // appium-mcp child process is never started.
-    if (!this.wantsAutomation()) return;
-    this.automation = await addAutomationTools(this, this.testingBotApi, this.config);
-    this.addTools(this.automation.tools, "automation");
+    if (this.closing || !this.wantsAutomation()) return;
+    const handle = await addAutomationTools(this, this.testingBotApi, this.config);
+    if (this.closing) {
+      await handle.shutdown();
+      return;
+    }
+    this.automation = handle;
+    this.addTools(handle.tools, "automation");
     logger.info({ toolCount: Object.keys(this.tools).length }, "All tools registered");
   }
 
@@ -375,8 +404,15 @@ export class TestingBotMcpServer {
       return;
     }
 
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.testingBotApi.getUserInfo();
+      await Promise.race([
+        this.testingBotApi.getUserInfo(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timed out after 5s")), 5_000);
+          timer.unref?.();
+        }),
+      ]);
       logger.info("Credentials verified against TestingBot API");
     } catch (error) {
       // Start anyway. Exiting here makes the client show the server as failed,
@@ -388,6 +424,8 @@ export class TestingBotMcpServer {
       logger.warn(
         `TestingBot credential check failed: ${message}. Starting anyway; tool calls will fail until the credentials are fixed. Verify TESTINGBOT_KEY / TESTINGBOT_SECRET in the MCP client config, or run tb_login.`
       );
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -434,7 +472,7 @@ export class TestingBotMcpServer {
     }
     try {
       if (this.stdio) await this.stdio.close();
-      await Promise.all([...this.servers].map((server) => server.close()));
+      await Promise.allSettled([...this.servers].map((server) => server.close()));
     } catch (error) {
       logger.error({ error }, "Error while closing MCP server");
     }
