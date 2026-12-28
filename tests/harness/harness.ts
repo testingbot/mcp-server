@@ -5,8 +5,11 @@ import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { existsSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  type ClientOptions,
+} from "@modelcontextprotocol/client";
 import { createHostedApp } from "../../src/hosted/http-app.js";
 import { hostedToolPolicies } from "../../src/hosted/tool-policy.js";
 
@@ -115,15 +118,17 @@ export async function startHarness(opts: HarnessOptions = {}) {
 
   const clients: Client[] = [];
   const extraServers: http.Server[] = [];
-  async function connect(tok: string | null, url = resourceUrl) {
+  // `clientOptions` picks the protocol era, e.g.
+  // { versionNegotiation: { mode: { pin: "2026-07-28" } } }; default: 2025.
+  async function connect(tok: string | null, url = resourceUrl, clientOptions: ClientOptions = {}) {
     const transport = new StreamableHTTPClientTransport(new URL(url), {
       requestInit: tok ? { headers: { Authorization: `Bearer ${tok}` } } : {},
     });
-    const client = new Client({ name: "harness", version: "1.0.0" });
+    const client = new Client({ name: "harness", version: "1.0.0" }, clientOptions);
     await client.connect(transport);
     clients.push(client);
     const call = (name: string, args: Record<string, unknown> = {}) =>
-      client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }) as Promise<any>;
+      client.callTool({ name, arguments: args }, { timeout: 120_000 }) as Promise<any>;
     return { client, call };
   }
 

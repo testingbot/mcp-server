@@ -9,8 +9,7 @@
 // Profiles and sources: tests/clients/profiles.ts and tests/clients/README.md.
 import { Ajv } from "ajv";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startSandbox, type Sandbox } from "../../sandbox/sandbox.js";
 import { connectWithOAuth } from "../clients/sdk-client.js";
 import { CIMD_DOCUMENTS, PROFILES, TOOL_NAME_RULES } from "../clients/profiles.js";
@@ -117,8 +116,16 @@ describe("sign-in, client by client", () => {
   it("the protected resource metadata names the exact URL and the authorization server", async () => {
     const r = await fetch(sb.resourceUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "getUserInfo", arguments: {} } }),
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "getUserInfo", arguments: {} },
+      }),
     });
     expect(r.status).toBe(401);
     const www = r.headers.get("www-authenticate") ?? "";

@@ -3,17 +3,19 @@
 // many others), with a scripted user on the consent page. A profile sets what
 // differs between clients: redirect URI, client metadata, and how they
 // identify (DCR or a Client ID Metadata Document).
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
+  Client,
   StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+  UnauthorizedError,
+  SdkHttpError,
+} from "@modelcontextprotocol/client";
 import type {
+  OAuthClientProvider,
   OAuthClientInformationMixed,
   OAuthClientMetadata,
+  OAuthDiscoveryState,
   OAuthTokens,
-} from "@modelcontextprotocol/sdk/shared/auth.js";
+} from "@modelcontextprotocol/client";
 
 export interface ClientProfile {
   name: string; // e.g. "Claude Code"
@@ -38,12 +40,21 @@ export async function approve(authorizationUrl: URL, userId = "1001", decision =
   if (page.status !== 200) throw new Error(`authorize page ${page.status}: ${html.slice(0, 300)}`);
   const form = new URLSearchParams();
   for (const m of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
-    form.set(m[1], m[2].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+    form.set(
+      m[1],
+      m[2]
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&")
+    );
   form.set("user_id", userId);
   form.set("decision", decision);
   const action = new URL("/oauth/authorize", authorizationUrl);
   const res = await fetch(action, { method: "POST", body: form, redirect: "manual" });
-  if (res.status !== 302 && res.status !== 303) throw new Error(`consent POST ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (res.status !== 302 && res.status !== 303)
+    throw new Error(`consent POST ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return new URL(res.headers.get("location")!);
 }
 
@@ -51,6 +62,7 @@ export class ScriptedProvider implements OAuthClientProvider {
   info?: OAuthClientInformationMixed;
   saved?: OAuthTokens;
   verifier = "";
+  discovery?: OAuthDiscoveryState;
   pendingRedirect?: URL;
   log: SignInLog = { consents: 0, authorizeUrls: [], scopesGranted: [] };
   constructor(
@@ -94,6 +106,15 @@ export class ScriptedProvider implements OAuthClientProvider {
     if (scope === "all" || scope === "tokens") this.saved = undefined;
     if ((scope === "all" || scope === "client") && !this.profile.cimdUrl) this.info = undefined;
     if (scope === "all" || scope === "verifier") this.verifier = "";
+    if (scope === "all" || scope === "discovery") this.discovery = undefined;
+  }
+  // Kept with the code verifier, so the SDK can check that the callback comes
+  // from the authorization server the sign-in started at.
+  saveDiscoveryState(state: OAuthDiscoveryState) {
+    this.discovery = state;
+  }
+  discoveryState() {
+    return this.discovery;
   }
   saveCodeVerifier(v: string) {
     this.verifier = v;
@@ -124,7 +145,8 @@ export async function connectWithOAuth(mcpUrl: string, profile: ClientProfile, u
       if (!(e instanceof UnauthorizedError) || attempt > 2) throw e;
       const code = provider.pendingRedirect?.searchParams.get("code");
       if (!code) throw new Error(`sign-in did not return a code: ${provider.pendingRedirect}`);
-      await transport.finishAuth(code);
+      // The whole callback query, not just the code: the SDK checks `iss` (RFC 9207).
+      await transport.finishAuth(provider.pendingRedirect!.searchParams);
       client = new Client({ name: profile.name, version: "1.0.0" });
     }
   }
@@ -133,14 +155,15 @@ export async function connectWithOAuth(mcpUrl: string, profile: ClientProfile, u
   async function call(name: string, args: Record<string, unknown> = {}) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return (await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 })) as any;
+        return (await client.callTool({ name, arguments: args }, { timeout: 120_000 })) as any;
       } catch (e) {
-        const stepUp = e instanceof UnauthorizedError || (e instanceof StreamableHTTPError && e.code === 403);
+        const stepUp =
+          e instanceof UnauthorizedError || (e instanceof SdkHttpError && e.status === 403);
         if (!stepUp || attempt > 1) throw e;
         const code = provider.pendingRedirect?.searchParams.get("code");
         if (!code) throw e;
         const t = make();
-        await t.finishAuth(code);
+        await t.finishAuth(provider.pendingRedirect!.searchParams);
         client = new Client({ name: profile.name, version: "1.0.0" });
         await client.connect(make());
       }

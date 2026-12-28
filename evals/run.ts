@@ -87,9 +87,10 @@ async function runScenario(h: Harness, s: Scenario) {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const u of uses) {
       const out = (await mcp
-        .callTool({ name: u.name, arguments: u.input as Record<string, unknown> }, undefined, {
-          timeout: 120_000,
-        })
+        .callTool(
+          { name: u.name, arguments: u.input as Record<string, unknown> },
+          { timeout: 120_000 }
+        )
         .catch((err) => ({
           isError: true,
           content: [{ type: "text", text: String(err?.message ?? err) }],
