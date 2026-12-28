@@ -140,12 +140,49 @@ export default function addTeamTools(server: any, testingBotApi: any, _config: T
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            users: users.map((user: any) => {
+              const name = `${user.first_name || ""} ${user.last_name || ""}`.trim();
+              return {
+                id: String(user.id),
+                ...(name ? { name } : {}),
+                ...(user.email ? { email: String(user.email) } : {}),
+                ...(user.plan ? { plan: String(user.plan) } : {}),
+                ...(Array.isArray(user.roles) ? { roles: user.roles.map(String) } : {}),
+                ...(user.read_only !== undefined && user.read_only !== null
+                  ? { readOnly: Boolean(user.read_only) }
+                  : {}),
+                ...(Number.isFinite(Number(user.max_concurrent)) && user.max_concurrent !== null
+                  ? { maxConcurrent: Number(user.max_concurrent) }
+                  : {}),
+                ...(Number.isFinite(Number(user.max_concurrent_mobile)) &&
+                user.max_concurrent_mobile !== null
+                  ? { maxConcurrentMobile: Number(user.max_concurrent_mobile) }
+                  : {}),
+              };
+            }),
+          },
         };
       } catch (error) {
         return handleMCPError("getUsersInTeam", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getUsersInTeam.outputSchema = {
+    users: z.array(
+      z.object({
+        id: z.string().describe("User ID, for getUserFromTeam."),
+        name: z.string().optional(),
+        email: z.string().optional(),
+        plan: z.string().optional(),
+        roles: z.array(z.string()).optional(),
+        readOnly: z.boolean().optional(),
+        maxConcurrent: z.number().optional(),
+        maxConcurrentMobile: z.number().optional(),
+      })
+    ),
+  };
 
   tools.getUserFromTeam = server.tool(
     "getUserFromTeam",

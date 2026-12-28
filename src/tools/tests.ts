@@ -139,6 +139,26 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            offset,
+            limit,
+            ...(Number.isFinite(Number(meta.total)) ? { total: Number(meta.total) } : {}),
+            tests: tests.map((test: any) => {
+              const browser = formatBrowser(test);
+              const platform = test.os || test.platform || test.platform_name;
+              return {
+                sessionId: String(test.session_id),
+                ...(test.name ? { name: String(test.name) } : {}),
+                ...(test.status_id !== undefined ? { status: testStatus(test.status_id) } : {}),
+                ...(browser ? { browser } : {}),
+                ...(platform ? { platform: String(platform) } : {}),
+                ...(test.duration ? { durationSeconds: Number(test.duration) || 0 } : {}),
+                ...(test.created_at ? { createdAt: String(test.created_at) } : {}),
+                ...(test.build ? { build: String(test.build) } : {}),
+                url: testUrl(test),
+              };
+            }),
+          },
         };
       } catch (error) {
         logger.error(error);
@@ -146,6 +166,25 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getTests.outputSchema = {
+    offset: z.number(),
+    limit: z.number(),
+    total: z.number().optional().describe("Number of tests on the account, when known."),
+    tests: z.array(
+      z.object({
+        sessionId: z.string().describe("Session ID, for getTestDetails and getFailureLogs."),
+        name: z.string().optional(),
+        status: z.string().optional(),
+        browser: z.string().optional(),
+        platform: z.string().optional(),
+        durationSeconds: z.number().optional(),
+        createdAt: z.string().optional(),
+        build: z.string().optional(),
+        url: z.string().describe("The test in the TestingBot dashboard."),
+      })
+    ),
+  };
 
   tools.getTestDetails = server.tool(
     "getTestDetails",

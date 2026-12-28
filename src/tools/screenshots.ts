@@ -195,12 +195,35 @@ export default function addScreenshotTools(
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            offset,
+            limit,
+            jobs: screenshots.map((screenshot: any) => ({
+              id: String(screenshot.id),
+              ...(screenshot.url ? { url: String(screenshot.url) } : {}),
+              state: String(screenshot.state || "processing"),
+              ...(screenshot.created_at ? { createdAt: String(screenshot.created_at) } : {}),
+            })),
+          },
         };
       } catch (error) {
         return handleMCPError("getScreenshotList", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getScreenshotList.outputSchema = {
+    offset: z.number(),
+    limit: z.number(),
+    jobs: z.array(
+      z.object({
+        id: z.string().describe("Screenshot job ID, for retrieveScreenshots."),
+        url: z.string().optional().describe("The page that was captured."),
+        state: z.string(),
+        createdAt: z.string().optional(),
+      })
+    ),
+  };
 
   return tools;
 }

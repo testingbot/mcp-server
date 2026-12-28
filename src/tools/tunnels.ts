@@ -90,12 +90,42 @@ export default function addTunnelTools(
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            tunnels: (Array.isArray(tunnels) ? tunnels : []).map((tunnel: any) => {
+              const status = tunnel.status ?? tunnel.state;
+              return {
+                id: String(tunnel.id),
+                ...(tunnel.identifier ? { identifier: String(tunnel.identifier) } : {}),
+                ...(status ? { status: String(status) } : {}),
+                ...(tunnel.version ? { version: String(tunnel.version) } : {}),
+                ...(tunnel.ip ? { ip: String(tunnel.ip) } : {}),
+                ...(tunnel.created_at ? { createdAt: String(tunnel.created_at) } : {}),
+                ...(!hosted && tunnel.identifier
+                  ? { startedByThisServer: Boolean(manager.get(tunnel.identifier)) }
+                  : {}),
+              };
+            }),
+          },
         };
       } catch (error) {
         return handleMCPError("getTunnelList", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getTunnelList.outputSchema = {
+    tunnels: z.array(
+      z.object({
+        id: z.string().describe("Numeric tunnel ID, as text."),
+        identifier: z.string().optional().describe("The tunnel's --tunnel-identifier name."),
+        status: z.string().optional(),
+        version: z.string().optional(),
+        ip: z.string().optional(),
+        createdAt: z.string().optional(),
+        startedByThisServer: z.boolean().optional(),
+      })
+    ),
+  };
 
   tools.deleteTunnel = server.tool(
     "deleteTunnel",
