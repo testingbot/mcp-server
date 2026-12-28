@@ -13,12 +13,6 @@ export type TestingBotConfig = {
   hosted?: boolean;
 };
 
-export interface TestingBotOptions {
-  api_key?: string;
-  api_secret?: string;
-  debug?: boolean;
-}
-
 export interface Browser {
   browserName: string;
   version?: string;
