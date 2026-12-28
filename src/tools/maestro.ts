@@ -5,6 +5,7 @@ import { zipSync } from "fflate";
 import { TestingBotConfig } from "../lib/types.js";
 import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
+import { fenceUntrusted } from "../lib/untrusted.js";
 import {
   AppAutomateClient,
   MaestroCapabilities,
@@ -35,14 +36,42 @@ function validateAppPath(input: string): string {
   return resolved;
 }
 
+const IGNORED_FLOW_DIRS = new Set([".git", "node_modules", "dist", "build", ".next", "coverage"]);
+const MAX_FLOW_DEPTH = 10;
+const MAX_FLOW_FILES = 200;
+const MAX_FLOW_BYTES = 10 * 1024 * 1024;
+const MAX_ZIP_BYTES = 50 * 1024 * 1024;
+
 // Collect all .yaml/.yml files under a directory (recursively), preserving
 // relative paths so runFlow/runScript references between flows keep working.
-function collectYamlFiles(dir: string, baseDir: string, out: Record<string, Uint8Array>) {
+function collectYamlFiles(
+  dir: string,
+  baseDir: string,
+  out: Record<string, Uint8Array>,
+  state = { count: 0, bytes: 0 },
+  depth = 0
+) {
+  if (depth > MAX_FLOW_DEPTH) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      collectYamlFiles(full, baseDir, out);
+      if (IGNORED_FLOW_DIRS.has(entry.name)) continue;
+      collectYamlFiles(full, baseDir, out, state, depth + 1);
     } else if (entry.isFile() && /\.ya?ml$/i.test(entry.name)) {
+      state.count++;
+      if (state.count > MAX_FLOW_FILES) {
+        throw new Error(
+          `Too many YAML files in ${baseDir} (limit ${MAX_FLOW_FILES}). Point flowsPath at your Maestro flows directory, not the entire repository.`
+        );
+      }
+      const stat = fs.statSync(full);
+      state.bytes += stat.size;
+      if (state.bytes > MAX_FLOW_BYTES) {
+        throw new Error(
+          `Total YAML flow size in ${baseDir} exceeds ${MAX_FLOW_BYTES / (1024 * 1024)} MB limit.`
+        );
+      }
       out[path.relative(baseDir, full).split(path.sep).join("/")] = fs.readFileSync(full);
     }
   }
@@ -75,7 +104,13 @@ function buildFlowsZip(args: {
     if (path.extname(resolved).toLowerCase() !== ".zip") {
       throw new Error("flowsPath must be a directory of YAML flows or a .zip file");
     }
+    if (stat.size > MAX_ZIP_BYTES) {
+      throw new Error(`Flow archive exceeds ${MAX_ZIP_BYTES / (1024 * 1024)} MB limit`);
+    }
     return fs.readFileSync(resolved);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error("flowsPath must be a directory of YAML flows or a .zip file");
   }
   const files: Record<string, Uint8Array> = {};
   collectYamlFiles(resolved, resolved, files);
@@ -496,12 +531,12 @@ export default function addMaestroTools(
         const outcome =
           run.status === "DONE" && run.success
             ? "PASSED ✅"
-            : run.status === "FAILED" || !run.success
+            : run.status === "FAILED" || (run.status === "DONE" && !run.success)
               ? "FAILED ❌"
               : run.status;
         const text =
           `## Maestro Run ${runId} Results — ${outcome}\n\n${formatRun(run)}\n` +
-          `### JUnit Report\n\n\`\`\`xml\n${junit}\n\`\`\``;
+          `### JUnit Report\n\n${fenceUntrusted(junit, "log")}`;
         return { content: [{ type: "text", text }] };
       } catch (error) {
         return handleMCPError("getMaestroRunResults", error);
@@ -677,12 +712,12 @@ export default function addMaestroTools(
         const outcome =
           flow.status === "DONE" && flow.success
             ? "PASSED ✅"
-            : flow.status === "FAILED" || flow.success === 0
+            : flow.status === "FAILED" || (flow.status === "DONE" && !flow.success)
               ? "FAILED ❌"
               : flow.status;
         let text = `## Flow "${flow.name}" (id ${flow.id}) — ${outcome}\n\n`;
         if (flow.error_messages?.length) {
-          text += `### Errors\n${flow.error_messages.map((m) => `- ${m}`).join("\n")}\n\n`;
+          text += `### Errors\n${fenceUntrusted(flow.error_messages.map((m) => `- ${m}`).join("\n"), "log")}\n\n`;
         }
         if (flow.test?.environment?.name) {
           const env = flow.test.environment;
@@ -711,7 +746,7 @@ export default function addMaestroTools(
           text += `\nAssets (video/screenshots/logs) are still syncing — check again shortly.\n`;
         }
         if (flow.report) {
-          text += `\n### Step Report\n\n\`\`\`xml\n${flow.report}\n\`\`\``;
+          text += `\n### Step Report\n\n${fenceUntrusted(flow.report, "log")}`;
         }
 
         return { content: [{ type: "text", text }] };

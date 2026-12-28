@@ -108,6 +108,10 @@ export default function addTunnelTools(
     async (args: { tunnelId: number | string }) => {
       try {
         const tunnelId = args.tunnelId;
+        const asStr = String(tunnelId).trim();
+        if (!asStr || !/^[a-zA-Z0-9_-]+$/.test(asStr)) {
+          throw new Error("Invalid tunnelId");
+        }
 
         logger.info({ tunnelId }, "Deleting tunnel");
 

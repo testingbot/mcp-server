@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { mobileOs, normalizeMobileOs } from "../lib/mobile-os.js";
 import { TestingBotConfig } from "../lib/types.js";
-import { handleMCPError, isPrivateUrl, privateUrlHint, validateUrl } from "../lib/utils.js";
+import { handleMCPError, isPrivateUrl, privateUrlHint, validateHttpUrl } from "../lib/utils.js";
 import { browserTool } from "../lib/mode-text.js";
+import { TOOL_ANNOTATIONS } from "../lib/tool-annotations.js";
 import logger from "../lib/logger.js";
 
 enum PlatformType {
@@ -141,7 +142,10 @@ interface CatalogEntry {
   browser_id?: number;
 }
 
-function compareVersions(a = "", b = ""): number {
+const NUMERIC_VERSION = /^\d+(?:\.\d+)*$/;
+
+export function compareVersions(a = "", b = ""): number {
+  if (!NUMERIC_VERSION.test(a) || !NUMERIC_VERSION.test(b)) return Number.NaN;
   const pa = a.split(".").map(Number);
   const pb = b.split(".").map(Number);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -212,8 +216,8 @@ async function resolveMobileBrowserId(testingBotApi: any, args: MobileLiveArgs):
  * platform (resolved the same way as Selenium capabilities).
  */
 async function buildLiveSessionUrl(args: LiveArgs, testingBotApi: any): Promise<string> {
-  if (!validateUrl(args.desiredURL)) {
-    throw new Error("Invalid URL provided");
+  if (!validateHttpUrl(args.desiredURL)) {
+    throw new Error("Invalid URL provided (must be http:// or https://)");
   }
 
   const params = new URLSearchParams({ url: args.desiredURL });
@@ -461,7 +465,10 @@ export default function addLiveTools(server: any, testingBotApi: any, config: Te
   // callable for existing prompts and agent configs, but no longer listed, so
   // agents see one live-session tool. Remove in a later release.
   for (const alias of ["startDesktopLiveSession", "startMobileLiveSession"]) {
-    if (tools[alias] && typeof tools[alias] === "object") tools[alias].hidden = true;
+    if (tools[alias] && typeof tools[alias] === "object") {
+      tools[alias].hidden = true;
+      tools[alias].annotations = TOOL_ANNOTATIONS.startLiveSession;
+    }
   }
 
   return tools;

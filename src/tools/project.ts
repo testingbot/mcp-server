@@ -14,6 +14,7 @@ type Framework =
   | "cypress"
   | "webdriverio"
   | "selenium-js"
+  | "selenium"
   | "nightwatch"
   | "puppeteer"
   | "jest"
@@ -73,6 +74,10 @@ const FRAMEWORK_DEFAULTS: Record<Framework, { globs: string[]; dirs: string[] }>
     globs: ["**/*.test.js", "**/*.test.ts", "**/*.spec.js", "**/*.spec.ts"],
     dirs: ["test", "tests"],
   },
+  selenium: {
+    globs: ["**/test_*.py", "**/*_test.py", "**/*Test.java", "**/*_spec.rb"],
+    dirs: ["tests", "test", "src/test/java", "spec"],
+  },
   nightwatch: { globs: ["**/*.js", "**/*.ts"], dirs: ["tests", "nightwatch/e2e"] },
   puppeteer: { globs: ["**/*.test.js", "**/*.test.ts"], dirs: ["test", "tests"] },
   jest: {
@@ -105,6 +110,14 @@ function detectPackageManager(projectRoot: string): DetectionResult["packageMana
   return null;
 }
 
+function safeReadText(filePath: string): string {
+  try {
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 function detectFromPython(projectRoot: string): Partial<DetectionResult> | null {
   if (
     !fs.existsSync(path.join(projectRoot, "requirements.txt")) &&
@@ -117,11 +130,11 @@ function detectFromPython(projectRoot: string): Partial<DetectionResult> | null 
   let content = "";
   for (const f of ["requirements.txt", "pyproject.toml", "Pipfile"]) {
     const p = path.join(projectRoot, f);
-    if (fs.existsSync(p)) content += fs.readFileSync(p, "utf8") + "\n";
+    if (fs.existsSync(p)) content += safeReadText(p) + "\n";
   }
   let framework: Framework = "unknown";
   if (/playwright/i.test(content)) framework = "playwright";
-  else if (/selenium/i.test(content)) framework = "selenium-js";
+  else if (/selenium/i.test(content)) framework = "selenium";
   return {
     language: "python",
     framework,
@@ -141,9 +154,9 @@ function detectFromJava(projectRoot: string): Partial<DetectionResult> | null {
   else if (fs.existsSync(gradleKts)) buildFile = gradleKts;
   if (!buildFile) return null;
 
-  const content = fs.readFileSync(buildFile, "utf8");
+  const content = safeReadText(buildFile);
   let framework: Framework = "unknown";
-  if (/selenium/i.test(content)) framework = "selenium-js";
+  if (/selenium/i.test(content)) framework = "selenium";
   else if (/playwright/i.test(content)) framework = "playwright";
 
   return {
@@ -158,9 +171,9 @@ function detectFromJava(projectRoot: string): Partial<DetectionResult> | null {
 function detectFromRuby(projectRoot: string): Partial<DetectionResult> | null {
   const gemfile = path.join(projectRoot, "Gemfile");
   if (!fs.existsSync(gemfile)) return null;
-  const content = fs.readFileSync(gemfile, "utf8");
+  const content = safeReadText(gemfile);
   let framework: Framework = "unknown";
-  if (/selenium-webdriver/i.test(content)) framework = "selenium-js";
+  if (/selenium-webdriver/i.test(content)) framework = "selenium";
   return {
     language: "ruby",
     framework,
@@ -362,16 +375,20 @@ function* walk(dir: string, maxDepth: number, depth = 0): Generator<string> {
   }
 }
 
-function matchesAnyGlob(file: string, globs: string[]): boolean {
-  // Translate a minimal glob subset (`**`, `*`, `?`, `.`) into a RegExp.
+export function matchesAnyGlob(file: string, globs: string[]): boolean {
+  // Translate a minimal glob subset (`**/`, `/**`, `**`, `*`, `?`, `.`) into a RegExp.
   return globs.some((g) => {
     const re = new RegExp(
       "^" +
         g
           .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+          .replace(/\*\*\//g, "::GLOBSTAR_SLASH::")
+          .replace(/\/\*\*$/g, "::SLASH_GLOBSTAR::")
           .replace(/\*\*/g, "::DOUBLESTAR::")
           .replace(/\*/g, "[^/]*")
           .replace(/\?/g, ".")
+          .replace(/::GLOBSTAR_SLASH::/g, "(?:.*/)?")
+          .replace(/::SLASH_GLOBSTAR::/g, "(?:/.*)?")
           .replace(/::DOUBLESTAR::/g, ".*") +
         "$"
     );
@@ -439,14 +456,23 @@ function configSnippet(framework: Framework, language: Language): string {
       "```",
     ].join("\n");
   }
+  if (framework === "selenium") {
+    return [
+      "Point your Selenium RemoteWebDriver at TestingBot's hub URL:",
+      "```",
+      "https://$TESTINGBOT_KEY:$TESTINGBOT_SECRET@hub.testingbot.com/wd/hub",
+      "```",
+      "See https://testingbot.com/support/getting-started/ for language-specific Selenium setup.",
+    ].join("\n");
+  }
   if (framework === "cypress") {
     return [
       "Cypress runs on TestingBot via the [Cypress add-on](https://testingbot.com/support/cypress).",
       "After running `npm install -g testingbot-cypress-cli`, kick off a run with:",
       "```bash",
-      "testingbot-cypress run \\\\",
-      "  --key $TESTINGBOT_KEY \\\\",
-      "  --secret $TESTINGBOT_SECRET \\\\",
+      "testingbot-cypress run \\",
+      "  --key $TESTINGBOT_KEY \\",
+      "  --secret $TESTINGBOT_SECRET \\",
       "  --browser chrome",
       "```",
     ].join("\n");

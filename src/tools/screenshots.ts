@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
-import { handleMCPError, isPrivateUrl, privateUrlHint, validateUrl } from "../lib/utils.js";
+import {
+  handleMCPError,
+  isPrivateUrl,
+  privateUrlHint,
+  sanitizeSessionId,
+  validateHttpUrl,
+} from "../lib/utils.js";
 import { startTunnelHint } from "../lib/mode-text.js";
 import logger from "../lib/logger.js";
 
@@ -24,6 +30,7 @@ export default function addScreenshotTools(
             os: z.string().describe("Operating system (WIN11, MAC, etc.)"),
           })
         )
+        .min(1)
         .describe("Array of browser configurations"),
       resolution: z
         .string()
@@ -51,8 +58,8 @@ export default function addScreenshotTools(
       fullPage?: boolean;
     }) => {
       try {
-        if (!validateUrl(args.url)) {
-          throw new Error("Invalid URL provided");
+        if (!validateHttpUrl(args.url)) {
+          throw new Error("Invalid URL provided (must be http:// or https://)");
         }
 
         // Screenshots of a local URL go through the account's newest running
@@ -102,13 +109,15 @@ export default function addScreenshotTools(
     "retrieveScreenshots",
     "Get the results of a takeScreenshot job: each browser's status and links to its screenshot and thumbnail. Read-only. Pass the ID that takeScreenshot returned. If some screenshots are still being taken, call it again after 15-30 seconds. To find older jobs use getScreenshotList.",
     {
-      screenshotId: z.string().describe("The screenshot ID from takeScreenshot"),
+      screenshotId: z.string().min(1).describe("The screenshot ID from takeScreenshot"),
     },
     async (args: { screenshotId: string }) => {
       try {
-        logger.info({ screenshotId: args.screenshotId }, "Retrieving screenshots");
+        const screenshotId = sanitizeSessionId(args.screenshotId);
+        if (!screenshotId) throw new Error("Screenshot ID is empty after sanitization");
+        logger.info({ screenshotId }, "Retrieving screenshots");
 
-        const result = await testingBotApi.retrieveScreenshots(args.screenshotId);
+        const result = await testingBotApi.retrieveScreenshots(screenshotId);
 
         let formattedOutput = `## Screenshots for ${result.url}\n\n`;
         formattedOutput += `**Status**: ${result.state || "processing"}\n\n`;

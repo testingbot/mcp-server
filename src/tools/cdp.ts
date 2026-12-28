@@ -66,6 +66,9 @@ export default function addCdpTools(server: any, testingBotApi: any, _config: Te
 
         const options = { capabilities };
         const session = await testingBotApi.createSession(options);
+        if (!session?.cdp_url) {
+          throw new Error("TestingBot did not return a CDP URL for this session");
+        }
 
         let formattedOutput = `## CDP Session Created\n\n`;
         formattedOutput += `- **Session ID**: ${session.session_id}\n`;

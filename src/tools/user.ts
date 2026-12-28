@@ -84,6 +84,9 @@ export default function addUserTools(server: any, testingBotApi: any, config: Te
         if (args.firstName) updateData.first_name = args.firstName;
         if (args.lastName) updateData.last_name = args.lastName;
         if (args.email) updateData.email = args.email;
+        if (Object.keys(updateData).length === 0) {
+          throw new Error("Provide at least one field to update: firstName, lastName, or email");
+        }
 
         await testingBotApi.updateUserInfo(updateData);
 

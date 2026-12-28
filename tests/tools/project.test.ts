@@ -77,7 +77,7 @@ describe("Project Tools", () => {
       const result = await tools.listTestFiles.handler({ projectRoot: tmpDir });
 
       expect(result.content[0].text).toContain("**Language**: python");
-      expect(result.content[0].text).toContain("**Framework**: selenium-js");
+      expect(result.content[0].text).toContain("**Framework**: selenium");
       expect(result.content[0].text).toContain("tests/test_login.py");
     });
 
@@ -139,7 +139,7 @@ describe("Project Tools", () => {
       const result = await tools.listTestFiles.handler({ projectRoot: tmpDir });
 
       expect(result.content[0].text).toContain("**Language**: java");
-      expect(result.content[0].text).toContain("**Framework**: selenium-js");
+      expect(result.content[0].text).toContain("**Framework**: selenium");
       expect(result.content[0].text).toContain("LoginTest.java");
     });
 
