@@ -33,7 +33,9 @@ describe("AI analysis tools", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    serverMock = { tool: vi.fn((name, desc, schema, handler) => ({ name, desc, schema, handler })) };
+    serverMock = {
+      tool: vi.fn((name, desc, schema, handler) => ({ name, desc, schema, handler })),
+    };
     api = { request: vi.fn() };
   });
 
@@ -110,6 +112,39 @@ describe("AI analysis tools", () => {
     expect(text.match(/<\/untrusted-content/g)).toHaveLength(1);
     // Status and the dashboard link are ours and stay outside.
     expect(text.indexOf("**Status**")).toBeLessThan(open!.index);
+  });
+
+  it("reports progress while it waits", async () => {
+    api.request
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValueOnce({ status: "running" })
+      .mockResolvedValueOnce(complete);
+    const progress = vi.fn().mockResolvedValue(undefined);
+    const tools = addAiAnalysisTools(serverMock, api, {} as any);
+    const result = await tools.analyzeTestFailure.handler(
+      { sessionId: "abc123", waitSeconds: 60 },
+      { progress, signal: new AbortController().signal }
+    );
+
+    expect(result.content[0].text).toContain("**Status**: complete");
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(progress.mock.calls[0][0]).toMatchObject({ total: 60, message: "AI analysis pending" });
+    expect(progress.mock.calls[1][0]).toMatchObject({ total: 60, message: "AI analysis running" });
+  });
+
+  it("stops waiting when the client cancels the call", async () => {
+    api.request.mockResolvedValue({ status: "running", session_id: "abc123" });
+    const controller = new AbortController();
+    controller.abort();
+    const tools = addAiAnalysisTools(serverMock, api, {} as any);
+    const result = await tools.analyzeTestFailure.handler(
+      { sessionId: "abc123", waitSeconds: 180 },
+      { progress: vi.fn(), signal: controller.signal }
+    );
+
+    // Only the POST that started it: no polling after the cancel.
+    expect(api.request).toHaveBeenCalledTimes(1);
+    expect(result.content[0].text).toContain("Still running");
   });
 
   it("reports a test that is still running", async () => {

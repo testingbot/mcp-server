@@ -19,8 +19,10 @@ import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy
 
 // Hosted MCP resource server (HOSTED_MCP_PLAN.md, WP2).
 //
-//   POST /mcp      stateless Streamable HTTP, JSON responses only (no
-//                  Mcp-Session-Id, no SSE). GET/DELETE /mcp answer 405.
+//   POST /mcp      stateless Streamable HTTP, no Mcp-Session-Id. Answers are
+//                  one JSON body, except a startSession / getSessionStatus
+//                  call that asked for progress: that one is an SSE stream.
+//                  GET/DELETE /mcp answer 405.
 //                  Serves both protocol eras from one tool definition: 2025
 //                  clients (initialize handshake) and 2026-07-28 clients
 //                  (per-request envelope, no handshake).
@@ -97,6 +99,21 @@ const SCOPE_RANK: Record<HostedScope, number> = { public: 0, "mcp:read": 1, "mcp
 const BODY_LIMIT = "1mb";
 
 type JsonRpcMessage = { jsonrpc?: string; id?: unknown; method?: string; params?: any };
+
+// The tools that send progress while they wait (see session-tools.ts).
+const PROGRESS_TOOLS = new Set(["startSession", "getSessionStatus"]);
+
+// True for a single call of such a tool that carries a progress token. Only
+// then is a 2025-era answer a stream; every other answer stays one JSON body.
+export function asksForProgress(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const m = body as JsonRpcMessage;
+  return (
+    m.method === "tools/call" &&
+    PROGRESS_TOOLS.has(String(m.params?.name ?? "")) &&
+    m.params?._meta?.progressToken !== undefined
+  );
+}
 
 // The scope a JSON-RPC message (or batch) needs. Unknown tools need nothing
 // here; the SDK answers them with an error.
@@ -259,7 +276,9 @@ export function createHostedApp(opts: HostedAppOptions): Express {
     },
     {
       legacy: "reject",
-      responseMode: "json",
+      // One JSON body, unless a tool sends progress (it does so only when the
+      // call carried a progressToken): then the answer is a stream.
+      responseMode: "auto",
       onerror: (error) => logger.warn({ error: error.message }, "mcp handler"),
       // The SDK's own diagnostics, through our logger instead of the console.
       logger: {
@@ -479,7 +498,8 @@ export function createHostedApp(opts: HostedAppOptions): Express {
     const server = createHostedMcpServer(serverOptions);
     const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
-      enableJsonResponse: true,
+      // A stream only for a tool call that asked for progress; JSON otherwise.
+      enableJsonResponse: !asksForProgress(req.body),
     });
     res.on("close", () => {
       void transport.close();
