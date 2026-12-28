@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: read
-  # Required for npm Trusted Publishing (OIDC) — mints the short-lived token used
-  # to authenticate to the registry. No NPM_TOKEN secret needed.
-  id-token: write
 
 jobs:
   publish:
@@ -32,7 +29,7 @@ jobs:
       # Trusted Publishing requires npm CLI >= 11.5.1; the version bundled with
       # Node can be older, so upgrade explicitly.
       - name: Ensure npm supports trusted publishing
-        run: npm install -g npm@latest
+        run: npm install -g npm@11.5.1
 
       # --allow-git=all: recent npm blocks transitive git dependencies by
       # default, and appium-mcp (via automation-mcp) pins applesign's fs-walk
@@ -113,7 +110,9 @@ jobs:
           exit 1
 
       - name: Authenticate to MCP Registry
-        run: ./mcp-publisher login dns --domain testingbot.com --private-key "${{ secrets.MCP_PRIVATE_KEY }}"
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.MCP_PRIVATE_KEY }}
+        run: ./mcp-publisher login dns --domain testingbot.com --private-key "$MCP_PRIVATE_KEY"
 
       - name: Publish to MCP Registry
         run: ./mcp-publisher publish

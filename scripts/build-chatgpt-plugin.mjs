@@ -115,8 +115,8 @@ export function checkPackage(plugin, mcp, readAsset) {
   prompts.forEach((p, i) => text(p, 128, `defaultPrompt[${i}]`));
 
   for (const key of ["logo", "composerIcon"]) {
-    if (!/^\.\/.+\.png$/.test(ui[key] ?? "")) {
-      errors.push(`${key}: a ./ path to a PNG in the package`);
+    if (!/^\.\/assets\/[^.][^/]*\.png$/.test(ui[key] ?? "")) {
+      errors.push(`${key}: a ./assets/<name>.png path in the package`);
       continue;
     }
     let file;
@@ -169,7 +169,14 @@ export function loadPackage(dir = PLUGIN_DIR) {
   return {
     plugin: readJson(join(dir, "plugin.json")),
     mcp: readJson(join(dir, "mcp.json")),
-    readAsset: (path) => readFileSync(resolve(dir, path)),
+    readAsset: (assetPath) => {
+      const resolved = resolve(dir, assetPath);
+      const base = resolve(dir);
+      if (!resolved.startsWith(base + sep)) {
+        throw new Error(`Asset path escapes plugin directory: ${assetPath}`);
+      }
+      return readFileSync(resolved);
+    },
   };
 }
 

@@ -41,10 +41,19 @@ impl zed::Extension for TestingBotContextServerExtension {
         _context_server_id: &ContextServerId,
         project: &Project,
     ) -> Result<Command> {
-        let latest_version = zed::npm_package_latest_version(PACKAGE_NAME)?;
         let installed_version = zed::npm_package_installed_version(PACKAGE_NAME)?;
-        if installed_version.as_deref() != Some(latest_version.as_ref()) {
-            zed::npm_install_package(PACKAGE_NAME, &latest_version)?;
+        match zed::npm_package_latest_version(PACKAGE_NAME) {
+            Ok(latest_version) => {
+                if installed_version.as_deref() != Some(latest_version.as_ref()) {
+                    zed::npm_install_package(PACKAGE_NAME, &latest_version)?;
+                }
+            }
+            Err(err) => {
+                // Allow offline startup when a working copy is already installed.
+                if installed_version.is_none() {
+                    return Err(err);
+                }
+            }
         }
 
         let settings = ContextServerSettings::for_project("mcp-server-testingbot", project)?;

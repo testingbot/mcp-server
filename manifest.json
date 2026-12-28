@@ -296,7 +296,7 @@
     },
     {
       "name": "tb_getAttribute",
-      "description": "Return one attribute of an element in a browser session, e.g."
+      "description": "Return one attribute of an element in a browser session (such as href, value, or aria-label)."
     },
     {
       "name": "tb_executeScript",
@@ -340,7 +340,7 @@
     },
     {
       "name": "appium_driver_settings",
-      "description": "Read or update Appium driver session settings (e.g."
+      "description": "Read or update Appium driver session settings (such as waitForIdleTimeout or ignoreUnimportantViews)."
     },
     {
       "name": "appium_gesture",

@@ -8,7 +8,11 @@
 set -euo pipefail
 # perl's alarm stands in for `timeout`, which macOS runners don't have.
 
-BUNDLE="${1:?usage: smoke-mcpb.sh <bundle.mcpb>}"
+BUNDLE="${1:-releases/testingbot-mcp-server-$(node -p "require('./package.json').version").mcpb}"
+if [[ ! -f "$BUNDLE" ]]; then
+  echo "usage: smoke-mcpb.sh <bundle.mcpb> (file not found: $BUNDLE)" >&2
+  exit 1
+fi
 WORK="$(mktemp -d -t mcpb-smoke.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -24,6 +28,7 @@ OUT="$(
     sleep 15
   } | (cd "$WORK/bundle" && HOME="$WORK/home" TESTINGBOT_CONFIG_DIR="$WORK/home/.testingbot" \
         TESTINGBOT_KEY='${user_config.testingbot-key}' TESTINGBOT_SECRET='${user_config.testingbot-secret}' \
+        TESTINGBOT_TOOLSETS='${user_config.toolsets}' TESTINGBOT_READ_ONLY='${user_config.read-only}' \
         perl -e 'alarm shift; exec @ARGV' 60 node dist/index.js 2>"$WORK/stderr.log") || true
 )"
 
