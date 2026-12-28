@@ -1,8 +1,8 @@
-import dotenv from "dotenv";
+// First: the logger below reads its settings from the environment on load.
+import "./load-env.js";
 import { TestingBotConfig } from "./lib/types.js";
 import { loadFromCredentialsFile } from "./lib/credentials.js";
-
-dotenv.config();
+import logger from "./lib/logger.js";
 
 // A value is unusable when it is empty or an unsubstituted template such as
 // `${user_config.testingbot-key}` (a .mcpb install whose optional fields were
@@ -37,6 +37,11 @@ export function getConfig(): TestingBotConfig {
   const env = fromEnv();
   if (env.key && env.secret) {
     return { "testingbot-key": env.key, "testingbot-secret": env.secret };
+  }
+  if (env.key || env.secret) {
+    logger.warn(
+      "Only one of TESTINGBOT_KEY / TESTINGBOT_SECRET is set in the environment; ignoring partial env credentials."
+    );
   }
 
   const file = loadFromCredentialsFile();

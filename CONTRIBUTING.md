@@ -137,7 +137,7 @@ https://github.com/testingbot/mcp-server/issues with:
 - A clear description and minimal reproduction
 - The MCP client you're using (Claude Desktop, Cursor, VS Code, etc.)
 - Node version (`node --version`) and OS
-- Relevant snippets from `logs/debug.log` (with `TESTINGBOT_DEBUG=true`) —
+- Relevant snippets from `~/.testingbot/logs/debug.log` (with `TESTINGBOT_DEBUG=true`) —
   scrub credentials before pasting
 
 ## License

@@ -48,13 +48,28 @@ async function main() {
   const mcpServer = new TestingBotMcpServer(testingBotApi, config, filter);
 
   let shuttingDown = false;
+  const seen = new Set<string>();
   const shutdown = async (signal: string, exitCode = 0) => {
-    if (shuttingDown) return;
+    // The same signal a second time (Ctrl-C twice) exits at once. A different
+    // one does not: MCP clients close stdin and send SIGTERM two seconds
+    // later as routine, and the cleanup below needs longer than that.
+    const repeated = seen.has(signal);
+    seen.add(signal);
+    if (shuttingDown) {
+      if (repeated && (signal === "SIGINT" || signal === "SIGTERM")) process.exit(exitCode || 1);
+      return;
+    }
     shuttingDown = true;
     logger.info({ signal }, "Shutting down TestingBot MCP Server");
+    const forceExit = setTimeout(() => {
+      logger.warn({ signal }, "Shutdown timed out after 15s; forcing exit");
+      process.exit(exitCode || 1);
+    }, 15_000);
+    forceExit.unref();
     try {
       await mcpServer.close();
     } finally {
+      clearTimeout(forceExit);
       process.exit(exitCode);
     }
   };
