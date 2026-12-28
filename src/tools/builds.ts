@@ -126,12 +126,41 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
               text: formattedOutput,
             },
           ],
+          structuredContent: {
+            buildId,
+            tests: tests.map((test: any) => ({
+              sessionId: String(test.session_id),
+              ...(test.status !== undefined && test.status !== null
+                ? { status: String(test.status) }
+                : {}),
+              ...(test.browser
+                ? { browser: `${test.browser}${test.version ? ` ${test.version}` : ""}` }
+                : {}),
+              ...(test.platform ? { platform: String(test.platform) } : {}),
+              ...(Number.isFinite(Number(test.duration)) && test.duration !== null
+                ? { durationSeconds: Number(test.duration) }
+                : {}),
+            })),
+          },
         };
       } catch (error) {
         return handleMCPError("getTestsForBuild", error);
       }
     }
   );
+  // The same list as data, for clients that read structuredContent.
+  tools.getTestsForBuild.outputSchema = {
+    buildId: z.number(),
+    tests: z.array(
+      z.object({
+        sessionId: z.string().describe("Session ID, for getTestDetails and getFailureLogs."),
+        status: z.string().optional(),
+        browser: z.string().optional(),
+        platform: z.string().optional(),
+        durationSeconds: z.number().optional(),
+      })
+    ),
+  };
 
   tools.deleteBuild = server.tool(
     "deleteBuild",

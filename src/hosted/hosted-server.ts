@@ -4,7 +4,7 @@ import {
   ProtocolErrorCode,
 } from "@modelcontextprotocol/server";
 import { createRequire } from "module";
-import { TestingBotConfig } from "../lib/types.js";
+import { TestingBotConfig, ToolCallExtra } from "../lib/types.js";
 import { toolInputSchema } from "../lib/tool-schema.js";
 import addBrowserTools from "../tools/browsers.js";
 import addTestTools from "../tools/tests.js";
@@ -51,7 +51,7 @@ type ToolDef = {
   schema: any;
   // Zod shape of the structuredContent the tool returns, when it returns any.
   outputSchema?: any;
-  handler: (args: any) => Promise<any>;
+  handler: (args: any, extra?: ToolCallExtra) => Promise<any>;
 };
 
 const ADDERS = [
@@ -209,10 +209,28 @@ export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
     tools: listHostedTools(tools, opts.policies),
   }));
 
-  server.setRequestHandler("tools/call", async (request) => {
+  server.setRequestHandler("tools/call", async (request, ctx) => {
     const name = request.params.name;
     const tool = tools[name];
     if (!tool) return errorResult(`Tool not available on the hosted server: ${name}`);
+
+    // Progress goes out only when the client put a progressToken on the call;
+    // the HTTP layer then answers that call as a stream instead of one JSON body.
+    const progressToken = ctx.mcpReq._meta?.progressToken;
+    const extra: ToolCallExtra = {
+      signal: ctx.mcpReq.signal,
+      progress: async (update) => {
+        if (progressToken === undefined) return;
+        try {
+          await ctx.mcpReq.notify({
+            method: "notifications/progress",
+            params: { progressToken, ...update },
+          });
+        } catch {
+          // The client went away; nothing to tell it.
+        }
+      },
+    };
 
     const started = Date.now();
     let result: any;
@@ -220,7 +238,7 @@ export function createHostedMcpServer(opts: HostedMcpServerOptions): McpServer {
     try {
       result = !checked.ok
         ? errorResult(checked.message)
-        : await withTimeout(tool.handler(checked.data), opts.timeoutMs ?? TOOL_TIMEOUT_MS);
+        : await withTimeout(tool.handler(checked.data, extra), opts.timeoutMs ?? TOOL_TIMEOUT_MS);
     } catch (error) {
       result = errorResult(error instanceof Error ? error.message : String(error));
     }
