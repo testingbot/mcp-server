@@ -37,6 +37,7 @@ export const PAGE_TEXT_MAX_CHARS = 30_000;
 // returns { lines: string[], refs: [number, element, label][], truncated, title, url }
 export const SNAPSHOT_SCRIPT = `
 const root = arguments[0] || document.body;
+if (!root) return { lines: [], refs: [], truncated: false, title: document.title, url: location.href };
 const opt = arguments[1] || {};
 const maxLines = opt.maxLines || 1500, maxRefs = opt.maxRefs || 400;
 window.__tbmcpSeq = window.__tbmcpSeq || 0;
@@ -213,6 +214,7 @@ return { lines, refs, truncated, title: document.title, url: location.href };
 // Readable text of the page (or one element) as light markdown.
 export const PAGE_TEXT_SCRIPT = `
 const root = arguments[0] || document.body;
+if (!root) return { text: '', title: document.title, url: location.href };
 const withLinks = arguments[1] !== false;
 const SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, svg: 1, HEAD: 1, IFRAME: 1, CANVAS: 1 };
 const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|HEADER|HR|LI|MAIN|NAV|OL|P|SECTION|SUMMARY|TABLE|TR|UL|H[1-6]|PRE|LABEL)$/;
@@ -311,7 +313,8 @@ export function addPageTools(ctx: ActionContext): Record<string, ToolDef> {
       let body = (r?.lines ?? []).join("\n");
       let cut = Boolean(r?.truncated);
       if (body.length > SNAPSHOT_MAX_CHARS) {
-        body = body.slice(0, body.lastIndexOf("\n", SNAPSHOT_MAX_CHARS));
+        const cutAt = body.lastIndexOf("\n", SNAPSHOT_MAX_CHARS);
+        body = body.slice(0, cutAt > 0 ? cutAt : SNAPSHOT_MAX_CHARS);
         cut = true;
       }
       const head = `Page: ${String(r?.title ?? "").slice(0, 200)} ${String(r?.url ?? "").slice(0, 300)}`;

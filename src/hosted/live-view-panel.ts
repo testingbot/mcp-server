@@ -143,7 +143,12 @@ export const PANEL_HTML = `<!doctype html>
 <script>
 (() => {
   const META = ${JSON.stringify(PANEL_META_KEY)};
+  const ORIGIN = ${JSON.stringify(LIVE_VIEW_FRAME_ORIGIN)};
   const $ = (id) => document.getElementById(id);
+  const safeUrl = (u) => {
+    try { return typeof u === "string" && new URL(u).origin === ORIGIN ? u : ""; }
+    catch { return ""; }
+  };
   let nextId = 1, pending = new Map(), data = null, sessionId = null, expiryTimer = null, shown = "";
 
   function rpc(method, params) {
@@ -170,30 +175,32 @@ export const PANEL_HTML = `<!doctype html>
     if (d.sessionId) sessionId = d.sessionId;
     clearTimeout(expiryTimer);
     const control = d.mode === "control";
-    $("tag").hidden = !d.url;
+    const safeStream = safeUrl(d.url);
+    const safeDash = safeUrl(d.dashboardUrl);
+    $("tag").hidden = !safeStream;
     $("tag").textContent = control ? "You have control" : "View-only";
     $("tag").className = "tag" + (control ? " control" : "");
-    $("dash").hidden = !d.dashboardUrl;
+    $("dash").hidden = !safeDash;
     $("refresh").hidden = !sessionId;
     $("foot").textContent = control
       ? "You are using the session with your mouse and keyboard. Tell the agent in the chat when you are done."
       : "View-only. The agent keeps control of the session.";
-    if (!d.url || d.viewable === false) {
+    if (!safeStream || d.viewable === false) {
       note("<strong>" + esc(d.message || "This session can't be shown here.") + "</strong>" +
-        (d.dashboardUrl ? "<br><br>It is visible in your TestingBot dashboard." : ""));
+        (safeDash ? "<br><br>It is visible in your TestingBot dashboard." : ""));
       return;
     }
     const exp = Date.parse(d.expiresAt || "");
     if (exp && exp <= Date.now()) return expired();
     if (exp) expiryTimer = setTimeout(expired, Math.min(exp - Date.now(), 2147483000));
-    if (shown !== d.url) {
+    if (shown !== safeStream) {
       const f = document.createElement("iframe");
-      f.src = d.url;
+      f.src = safeStream;
       f.title = "Live view of the TestingBot session";
       f.allow = "autoplay; fullscreen; clipboard-write";
       f.referrerPolicy = "no-referrer";
       $("stage").replaceChildren(f);
-      shown = d.url;
+      shown = safeStream;
     }
     document.body.classList.remove("noting");
     $("dot").classList.remove("off");
@@ -216,17 +223,20 @@ export const PANEL_HTML = `<!doctype html>
   async function refresh() {
     if (!sessionId) return;
     $("refresh").disabled = true;
+    const isControl = data && data.mode === "control";
+    const tool = isControl ? "handOffToUser" : "showLiveView";
+    const toolArgs = isControl ? { sessionId, action: "start" } : { sessionId };
     try {
-      fromResult(await rpc("tools/call", { name: "showLiveView", arguments: { sessionId } }));
+      fromResult(await rpc("tools/call", { name: tool, arguments: toolArgs }));
     } catch (e) {
       if (window.openai && window.openai.callTool) {
-        try { fromResult(await window.openai.callTool("showLiveView", { sessionId })); } catch (e2) { note("<strong>Could not refresh the live view.</strong>"); }
+        try { fromResult(await window.openai.callTool(tool, toolArgs)); } catch (e2) { note("<strong>Could not refresh the live view.</strong>"); }
       } else note("<strong>Could not refresh the live view.</strong>");
     } finally { $("refresh").disabled = false; }
   }
 
   async function openDashboard() {
-    const url = data && data.dashboardUrl;
+    const url = safeUrl(data && data.dashboardUrl);
     if (!url) return;
     try { await rpc("ui/open-link", { url }); }
     catch (e) {
@@ -267,6 +277,8 @@ export const PANEL_HTML = `<!doctype html>
       case "ui/notifications/tool-cancelled": note("<strong>The tool call was cancelled.</strong>"); break;
       case "ui/notifications/host-context-changed": theme(m.params); break;
       case "ui/resource-teardown":
+        clearTimeout(expiryTimer);
+        shown = "";
         $("stage").replaceChildren();
         if (m.id !== undefined) window.parent.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
         break;

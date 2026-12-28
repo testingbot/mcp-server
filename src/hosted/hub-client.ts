@@ -61,6 +61,7 @@ export class HubClient {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     let res: Response;
+    let text: string;
     try {
       res = await this.fetchImpl(this.base + path, {
         method,
@@ -68,6 +69,7 @@ export class HubClient {
         body: body === undefined ? (method === "POST" ? "{}" : undefined) : JSON.stringify(body),
         signal: ctrl.signal,
       });
+      text = await res.text();
     } catch (err: any) {
       if (err?.name === "AbortError") {
         throw new HubError(
@@ -79,7 +81,6 @@ export class HubClient {
     } finally {
       clearTimeout(timer);
     }
-    const text = await res.text();
     let json: any = null;
     try {
       json = text ? JSON.parse(text) : null;

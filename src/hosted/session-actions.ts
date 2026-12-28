@@ -88,7 +88,8 @@ export function normalizeKey(key: string): { name?: string; char?: string } | nu
   const k = String(key ?? "");
   if ([...k].length === 1 && k !== " ") return { char: k };
   const lower = k.trim().toLowerCase();
-  if (KEY_ALIASES[lower] || KEY_ALIASES[k]) return { name: KEY_ALIASES[lower] ?? KEY_ALIASES[k] };
+  if (Object.hasOwn(KEY_ALIASES, lower)) return { name: KEY_ALIASES[lower] };
+  if (Object.hasOwn(KEY_ALIASES, k)) return { name: KEY_ALIASES[k] };
   const name = Object.keys(WEB_KEYS).find((n) => n.toLowerCase() === lower);
   return name ? { name } : null;
 }
@@ -227,7 +228,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
             args: [elementRef(t.webId)],
           });
         } else if (t.webId) {
-          await hub.request("POST", hub.s(id, `/element/${t.webId}/click`));
+          await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(t.webId)}/click`));
         } else {
           await pointer(hub, id, e.kind, [
             { type: "pointerMove", duration: 0, x: t.x, y: t.y, origin: "viewport" },
@@ -251,7 +252,7 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
         );
         if (!active) return fail("No field has focus. Give an elementId or locator of the field.");
         const value = ch.repeat(times);
-        await hub.request("POST", hub.s(id, `/element/${active}/value`), {
+        await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(active)}/value`), {
           text: value,
           value: [...value],
         });
@@ -337,7 +338,8 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
         ? { type: "pointerMove", duration: 150, x: 0, y: 0, origin: elementRef(t.webId) }
         : { type: "pointerMove", duration: 150, x: t.x, y: t.y, origin: "viewport" };
       await pointer(hub, id, e.kind, [move, { type: "pause", duration: 200 }]);
-      return afterAction(e, hub, id, `Hovered over ${t.label}.`, args);
+      const shownLabel = args.elementId ? fenceUntrusted(t.label, "page") : t.label;
+      return afterAction(e, hub, id, `Hovered over ${shownLabel}.`, args);
     },
   };
 
@@ -383,7 +385,8 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
         return fail(
           `No option matches ${by} "${want}". The options are:\n${fenceUntrusted((r.options ?? []).map((o: string, i: number) => `${i}: ${o}`).join("\n"), "page")}`
         );
-      return afterAction(e, hub, id, `Selected option ${Number(r?.index)} of ${t.label}.`, args);
+      const shownLabel = args.elementId ? fenceUntrusted(t.label, "page") : t.label;
+      return afterAction(e, hub, id, `Selected option ${Number(r?.index)} of ${shownLabel}.`, args);
     },
   };
 
@@ -425,15 +428,18 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
       switch (args.action) {
         case "list": {
           const lines: string[] = [];
-          for (const [i, h] of handles.slice(0, 10).entries()) {
-            await sw(h);
-            const title = await hub.request("GET", hub.s(id, "/title")).catch(() => "");
-            const url = await hub.request("GET", hub.s(id, "/url")).catch(() => "");
-            lines.push(
-              `${i + 1}${h === current ? " (current)" : ""}: ${String(title ?? "").slice(0, 100)} — ${String(url ?? "").slice(0, 200)}`
-            );
+          try {
+            for (const [i, h] of handles.slice(0, 10).entries()) {
+              await sw(h);
+              const title = await hub.request("GET", hub.s(id, "/title")).catch(() => "");
+              const url = await hub.request("GET", hub.s(id, "/url")).catch(() => "");
+              lines.push(
+                `${i + 1}${h === current ? " (current)" : ""}: ${String(title ?? "").slice(0, 100)} — ${String(url ?? "").slice(0, 200)}`
+              );
+            }
+          } finally {
+            if (current) await sw(current).catch(() => null);
           }
-          if (current) await sw(current);
           const more = handles.length > 10 ? `\n${handles.length - 10} more not listed.` : "";
           return text(
             `${handles.length} tab(s).\n${fenceUntrusted(lines.join("\n"), "page")}${more}`
@@ -587,7 +593,8 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
         script: "arguments[0].scrollIntoView({ block: 'center', inline: 'center' })",
         args: [elementRef(t.webId)],
       });
-      return afterAction(e, hub, id, `Scrolled ${t.label} into view.`, args);
+      const shownLabel = args.elementId ? fenceUntrusted(t.label, "page") : t.label;
+      return afterAction(e, hub, id, `Scrolled ${shownLabel} into view.`, args);
     },
   };
 
@@ -648,7 +655,11 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
         for (const f of found.slice(0, 5)) {
           const el = elementId(f);
           if (!el) continue;
-          if (await hub.request("GET", hub.s(id, `/element/${el}/displayed`)).catch(() => false))
+          if (
+            await hub
+              .request("GET", hub.s(id, `/element/${encodeURIComponent(el)}/displayed`))
+              .catch(() => false)
+          )
             return true;
         }
         return false;

@@ -5,6 +5,7 @@
 // uses the token of the request that makes it.
 import { Redis } from "ioredis";
 import { randomBytes } from "node:crypto";
+import logger from "../lib/logger.js";
 
 export interface StoredEntry {
   handle: string;
@@ -34,11 +35,23 @@ export interface SessionStore {
 const PREFIX = "tbmcp:";
 const LOCK_MS = 10_000;
 const RELEASE = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
+const EXTEND_PEXPIRE = `local cur = redis.call("pttl", KEYS[1]); if cur < tonumber(ARGV[1]) then return redis.call("pexpire", KEYS[1], ARGV[1]) else return 0 end`;
+
+function safeParseEntry(raw: string): StoredEntry | undefined {
+  try {
+    return JSON.parse(raw) as StoredEntry;
+  } catch {
+    return undefined;
+  }
+}
 
 export class RedisSessionStore implements SessionStore {
   readonly redis: Redis;
   constructor(url: string) {
     this.redis = new Redis(url, { maxRetriesPerRequest: 2, enableOfflineQueue: true });
+    this.redis.on("error", (err) => {
+      logger.warn(`session store redis error: ${err?.message ?? err}`);
+    });
   }
   private key(owner: string, handle: string) {
     return `${PREFIX}s:${owner}:${handle}`;
@@ -48,25 +61,33 @@ export class RedisSessionStore implements SessionStore {
   }
   async save(e: StoredEntry, ttlMs: number) {
     const ms = Math.max(1000, Math.round(ttlMs));
+    const ok = this.ownerKey(e.owner);
     await this.redis
       .multi()
       .set(this.key(e.owner, e.handle), JSON.stringify(e), "PX", ms)
-      .sadd(this.ownerKey(e.owner), e.handle)
-      .pexpire(this.ownerKey(e.owner), ms)
+      .sadd(ok, e.handle)
+      .eval(EXTEND_PEXPIRE, 1, ok, String(ms))
       .exec();
   }
   async load(owner: string, handle: string) {
     if (!/^[\w-]{1,100}$/.test(handle)) return undefined;
     const raw = await this.redis.get(this.key(owner, handle));
-    return raw ? (JSON.parse(raw) as StoredEntry) : undefined;
+    return raw ? safeParseEntry(raw) : undefined;
   }
   async listOwner(owner: string) {
     const handles = await this.redis.smembers(this.ownerKey(owner));
     if (handles.length === 0) return [];
     const raws = await this.redis.mget(handles.map((h) => this.key(owner, h)));
-    const gone = handles.filter((_, i) => !raws[i]);
+    const gone: string[] = [];
+    const out: StoredEntry[] = [];
+    for (let i = 0; i < handles.length; i++) {
+      const raw = raws[i];
+      const parsed = raw ? safeParseEntry(raw) : undefined;
+      if (parsed) out.push(parsed);
+      else gone.push(handles[i]);
+    }
     if (gone.length) await this.redis.srem(this.ownerKey(owner), ...gone);
-    return raws.filter((r): r is string => Boolean(r)).map((r) => JSON.parse(r) as StoredEntry);
+    return out;
   }
   async withOwnerLock<T>(owner: string, fn: () => Promise<T>): Promise<T> {
     const k = `${PREFIX}lock:${owner}`;
