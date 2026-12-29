@@ -245,10 +245,12 @@ describe("hosted MCP HTTP app", () => {
     ).toEqual(["cancelMaestroRun", "stopSession", "stopTest", "updateTest", "uploadMaestroFlows"]);
   });
 
-  it("offers executeScript only behind MCP_HOSTED_EXECUTE_SCRIPT=1", () => {
+  it("offers the script tools only behind MCP_HOSTED_EXECUTE_SCRIPT=1", () => {
     expect(Object.keys(hostedToolPolicies({}))).not.toContain("executeScript");
+    expect(Object.keys(hostedToolPolicies({}))).not.toContain("runDesktopScript");
     const p = hostedToolPolicies({ MCP_HOSTED_EXECUTE_SCRIPT: "1" });
     expect(p.executeScript).toMatchObject({ scope: "mcp:write", openWorld: true });
+    expect(p.runDesktopScript).toMatchObject({ scope: "mcp:write", destructive: true });
     expect(p.deleteTest).toBeUndefined();
   });
 });

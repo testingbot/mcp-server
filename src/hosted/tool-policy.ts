@@ -91,11 +91,16 @@ export const HOSTED_TOOLS: Record<string, HostedToolPolicy> = {
   stopSession: write("Stop a session", { destructive: true, idempotent: true }),
 };
 
-// Running arbitrary JavaScript in the page is off by default, so the version
+// Running arbitrary code, in the page or on the desktop, is off by default, so the version
 // reviewed for the ChatGPT and Claude directories doesn't offer it.
-// MCP_HOSTED_EXECUTE_SCRIPT=1 adds it.
+// MCP_HOSTED_EXECUTE_SCRIPT=1 adds them.
 export const HOSTED_SCRIPT_TOOLS: Record<string, HostedToolPolicy> = {
   executeScript: write("Run JavaScript in the page", { openWorld: true, cost: 2 }),
+  runDesktopScript: write("Run a script on the desktop", {
+    destructive: true,
+    openWorld: true,
+    cost: 2,
+  }),
 };
 
 // Deleting tests, builds, stored files and tunnels is held back in early
