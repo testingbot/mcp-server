@@ -6,7 +6,7 @@ published on npm and runs with `npx`.
 
 ## Requirements
 
-- Node.js 20 or later (`node --version`). If it is older, ask the user to upgrade
+- Node.js 22.23.4 or later (or 24.22.1 or later) (`node --version`). If it is older, ask the user to upgrade
   before continuing.
 - A TestingBot account. The user can sign up at https://testingbot.com.
 

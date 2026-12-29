@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "testingbot",
-  "version": "1.5.5",
+  "version": "1.6.0",
   "description": "Test pages and apps on TestingBot's cloud browsers and real iOS and Android phones, and read your test results.",
   "author": {
     "name": "TestingBot",
