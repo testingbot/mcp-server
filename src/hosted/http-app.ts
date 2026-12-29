@@ -14,7 +14,7 @@ import { Principal, SessionRegistry } from "./session-tools.js";
 import { Introspector, TokenInfo, tokenDigest } from "./introspection.js";
 import { TokenExchangeError, type TokenExchanger } from "./token-exchange.js";
 import { sessionHash, type UsageReporter } from "./usage-reporter.js";
-import { RateLimiter } from "./rate-limit.js";
+import { RateLimiter, type RateLimiterLike } from "./rate-limit.js";
 import { HostedScope, HostedToolPolicy, hostedToolPolicies } from "./tool-policy.js";
 
 // Hosted MCP resource server (HOSTED_MCP_PLAN.md, WP2).
@@ -48,10 +48,10 @@ export interface HostedAppOptions {
   documentationUrl?: string;
   // The token OpenAI's plugin dashboard issues to prove we own this domain.
   openaiAppsChallenge?: string;
-  rateLimiter?: RateLimiter;
+  rateLimiter?: RateLimiterLike;
   // Per client IP, before any token work: unauthenticated floods and random
   // bearers must not turn into introspection calls.
-  ipRateLimiter?: RateLimiter;
+  ipRateLimiter?: RateLimiterLike;
   // Browser origins allowed to call the endpoint. Requests without Origin
   // (server-side clients: ChatGPT, Claude) are not affected.
   allowedOrigins?: string[];
@@ -239,7 +239,7 @@ export function createHostedApp(opts: HostedAppOptions): Express {
 
   // Origin check (MCP transport spec): a page in someone's browser must not
   // reach the endpoint, whatever it holds.
-  app.use(mcpPath, (req, res, next) => {
+  app.use(mcpPath, async (req, res, next) => {
     const origin = req.headers.origin;
     if (origin && !allowedOrigins.has(String(origin).toLowerCase())) {
       logger.warn({ origin: String(origin).slice(0, 100) }, "origin refused");
@@ -250,7 +250,7 @@ export function createHostedApp(opts: HostedAppOptions): Express {
       });
       return;
     }
-    if (req.method === "POST" && !ipLimiter.take(`ip:${req.ip}`)) {
+    if (req.method === "POST" && !(await ipLimiter.take(`ip:${req.ip}`))) {
       res.setHeader("Retry-After", "30");
       res
         .status(429)
@@ -301,7 +301,7 @@ export function createHostedApp(opts: HostedAppOptions): Express {
           .json(rpcError(req.body, -32600, `Batch size exceeds limit of ${MAX_BATCH_SIZE}.`));
         return;
       }
-      if (req.body.length > 1 && !ipLimiter.take(`ip:${req.ip}`, req.body.length - 1)) {
+      if (req.body.length > 1 && !(await ipLimiter.take(`ip:${req.ip}`, req.body.length - 1))) {
         res.setHeader("Retry-After", "30");
         res.status(429).json(rpcError(req.body, -32029, "Too many requests."));
         return;
@@ -413,7 +413,7 @@ export function createHostedApp(opts: HostedAppOptions): Express {
     const tokenPrefix = token ? tokenDigest(token).slice(0, 12) : null;
     if (info && needed !== "public") {
       const bucket = `${info.sub}:${info.client_id}`;
-      if (!limiter.take(bucket, requestCost(req.body, policies))) {
+      if (!(await limiter.take(bucket, requestCost(req.body, policies)))) {
         res.setHeader("Retry-After", "30");
         res.status(429).json(rpcError(req.body, -32029, "Too many tool calls; slow down."));
         return;
