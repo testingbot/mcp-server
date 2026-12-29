@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
@@ -12,15 +13,11 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
     "getBuilds",
     `List the account's builds (groups of tests that share a build name), newest first, with each build's name, ID, number of tests and creation date. Read-only. Use it to find a \`buildId\` for getTestsForBuild${hosted ? "" : " or deleteBuild"}. To list individual tests regardless of build, use getTests. Paginate with \`offset\` / \`limit\` (default 10, max 100).`,
     {
-      offset: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0))
+      offset: intArg({ min: 0 })
         .optional()
         .default(0)
         .describe("Offset for pagination (default: 0)"),
-      limit: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(1).max(100))
+      limit: intArg(1, 100)
         .optional()
         .default(10)
         .describe("Number of builds to retrieve (default: 10, max: 100)"),
@@ -90,10 +87,7 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
     "getTestsForBuild",
     `List every test in one build, with each test's session ID, status, browser, platform and duration. Read-only. Get \`buildId\` from getBuilds. Use it to review a CI run as a whole, e.g. to find the failed tests; then open a single test with getTestDetails${hosted ? " or getFailureLogs" : ", getFailureLogs or analyzeTestFailure"}.`,
     {
-      buildId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number())
-        .describe("The build ID"),
+      buildId: intArg({ positive: true }).describe("The build ID"),
     },
     async (args: { buildId: number }) => {
       try {
@@ -166,10 +160,7 @@ export default function addBuildTools(server: any, testingBotApi: any, config: T
     "deleteBuild",
     "Permanently delete a build and every test in it, including their videos, logs and screenshots. This cannot be undone; only call it when the user asked to delete that build. Get `buildId` from getBuilds and confirm it with getTestsForBuild first. To remove a single test use deleteTest instead. Returns a confirmation, or an error if the build does not exist.",
     {
-      buildId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number())
-        .describe("The build ID to delete"),
+      buildId: intArg({ positive: true }).describe("The build ID to delete"),
     },
     async (args: { buildId: number }) => {
       try {

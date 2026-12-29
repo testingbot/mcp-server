@@ -122,3 +122,11 @@ export function privateUrlHint(config?: { hosted?: boolean } | null): string {
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+// A value is unusable when it is empty or an unsubstituted template such as
+// `${user_config.testingbot-key}` (a .mcpb install whose optional fields were
+// left blank) or `${input:TESTINGBOT_KEY}`.
+export function usable(value: string | undefined): string {
+  const v = value?.trim() ?? "";
+  return /^\$\{[^}]*\}$/.test(v) ? "" : v;
+}

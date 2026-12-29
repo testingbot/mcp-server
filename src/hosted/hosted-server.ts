@@ -18,6 +18,7 @@ import addLogTools from "../tools/logs.js";
 import addMaestroTools from "../tools/maestro.js";
 import addAppAutomateTools from "../tools/app-automate.js";
 import { annotationsFor, HostedToolPolicy, securitySchemesFor } from "./tool-policy.js";
+import type { SessionToolDef as ToolDef } from "./session-extensions.js";
 import { addSessionTools, Principal, SessionRegistry, sessionRegistry } from "./session-tools.js";
 import { checkToolArgs } from "./tool-args.js";
 import { SERVER_ICONS, SERVER_WEBSITE } from "../lib/constants.js";
@@ -44,15 +45,6 @@ export const HOSTED_INSTRUCTIONS =
   "Local files cannot be uploaded here; use the local npx @testingbot/mcp-server for that.";
 
 export const TOOL_TIMEOUT_MS = 60_000;
-
-type ToolDef = {
-  name: string;
-  description: string;
-  schema: any;
-  // Zod shape of the structuredContent the tool returns, when it returns any.
-  outputSchema?: any;
-  handler: (args: any, extra?: ToolCallExtra) => Promise<any>;
-};
 
 const ADDERS = [
   addBrowserTools,

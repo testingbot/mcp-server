@@ -1,3 +1,5 @@
+import { usable } from "./utils.js";
+
 // Tool filtering for the stdio server: which groups of tools to offer, and a
 // read-only mode.
 //
@@ -38,13 +40,6 @@ export interface ToolFilter {
 export const NO_FILTER: ToolFilter = { toolsets: null, readOnly: false };
 
 const truthy = (v: string | undefined) => /^(1|true|yes|on)$/i.test(v?.trim() ?? "");
-
-// A value is unusable when it is an unsubstituted template such as
-// `${user_config.toolsets}` (a .mcpb install whose optional field was left blank).
-const usable = (v: string | undefined) => {
-  const s = v?.trim() ?? "";
-  return /^\$\{[^}]*\}$/.test(s) ? "" : s;
-};
 
 function flagValue(argv: string[], name: string): string | undefined {
   const i = argv.findIndex((a) => a === name || a.startsWith(`${name}=`));

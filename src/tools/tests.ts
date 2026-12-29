@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { browserTool, isHosted } from "../lib/mode-text.js";
 import { handleMCPError, sanitizeSessionId } from "../lib/utils.js";
@@ -34,15 +35,11 @@ export default function addTestTools(server: any, testingBotApi: any, config: Te
     "getTests",
     `List the account's most recent tests (newest first) with each test's session ID, name, status, browser, platform, video link and duration. Read-only. Start here to find a \`sessionId\` for ${hosted ? "getTestDetails, getFailureLogs or updateTest" : "getTestDetails, getFailureLogs, analyzeTestFailure, updateTest or deleteTest"}. For the tests of one CI build use getTestsForBuild. Paginate with \`offset\` / \`limit\` (default 10, max 100).`,
     {
-      offset: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0))
+      offset: intArg({ min: 0 })
         .optional()
         .default(0)
         .describe("Offset for pagination (default: 0)"),
-      limit: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(1).max(100))
+      limit: intArg(1, 100)
         .optional()
         .default(10)
         .describe("Number of tests to retrieve (default: 10, max: 100)"),

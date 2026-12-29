@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError } from "../lib/utils.js";
 import logger from "../lib/logger.js";
@@ -188,10 +189,7 @@ export default function addTeamTools(server: any, testingBotApi: any, _config: T
     "getUserFromTeam",
     "Show one team member's details: name, email, role, whether the account is active, join date and last login. Read-only. Get `userId` from getUsersInTeam. For your own account use getUserInfo; for team-wide settings use getTeam. Returns an error if the user is not in your team.",
     {
-      userId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number())
-        .describe("The user ID"),
+      userId: intArg({ positive: true }).describe("The user ID"),
     },
     async (args: { userId: number }) => {
       try {

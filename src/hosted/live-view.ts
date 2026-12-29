@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { IDLE_TIMEOUT_S, testUrl, type Entry } from "./session-tools.js";
 import {
+  fail,
   featureData,
   registerSessionFeature,
+  text,
   type SessionContext,
   type SessionToolDef,
 } from "./session-extensions.js";
@@ -22,9 +24,6 @@ export const DASHBOARD_URL = "https://testingbot.com/members";
 export function dashboardTestUrl(testId: string | number) {
   return `${DASHBOARD_URL}/tests/${encodeURIComponent(String(testId))}`;
 }
-
-const text = (t: string) => ({ content: [{ type: "text", text: t }] });
-const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
 
 interface Handoff {
   reason: string;

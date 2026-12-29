@@ -1,5 +1,5 @@
-import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { intArg } from "../lib/tool-schema.js";
 import { handleMCPError } from "../lib/utils.js";
 import { fenceUntrusted } from "../lib/untrusted.js";
 import logger from "../lib/logger.js";
@@ -8,9 +8,6 @@ import logger from "../lib/logger.js";
 // list tests and runs, read a run's findings (scored like the dashboard: WCAG
 // A/AA violations decide pass/fail; best-practice recommendations and
 // needs-review items do not), and start a scan.
-
-const intArg = (min: number, max: number) =>
-  z.union([z.number(), z.string().transform(Number)]).pipe(z.number().int().min(min).max(max));
 
 interface Severity {
   critical: number;
