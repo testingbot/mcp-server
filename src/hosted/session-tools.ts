@@ -682,12 +682,17 @@ export function addSessionTools(
           } else {
             e.state = "failed";
             e.error = hubMessage(err);
-            // The hub queues a request until a matching device is free; a
-            // timeout almost always means every device of that model was in
-            // use or still being cleaned (real devices take ~10 minutes).
+            // The hub queues a request while every matching device is taken, and
+            // also while the account already runs all the sessions its plan
+            // allows. It does not say which, and sessions started elsewhere
+            // (a CI job, the dashboard) are not visible here.
             if (err instanceof HubError && err.status === 504) {
+              const slots = fromPlan
+                ? `the plan allows ${fromPlan} ${physical ? "real device" : "browser or emulator"} session${fromPlan === 1 ? "" : "s"} at a time`
+                : "the plan limits how many sessions run at a time";
               e.error +=
-                " No matching device became free in that time: every one was in use or still being reset after an earlier session (real devices need about 10 minutes). Try another model or OS version (getDevices lists them), an emulator/simulator, or try again later.";
+                ` The request was still waiting in the queue, for one of two reasons. Either the account's sessions were all in use: ${slots}, counting those started elsewhere, such as a CI job or the dashboard. ` +
+                "Or every matching device was in use or being reset after an earlier session (real devices need about 10 minutes): try another model or OS version (getDevices lists them), or an emulator/simulator.";
             }
           }
         } finally {

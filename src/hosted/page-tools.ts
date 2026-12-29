@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { fenceUntrusted } from "../lib/untrusted.js";
-import { elementId, elementRef, nativeElements, type ElementTarget } from "../device/index.js";
+import {
+  elementId,
+  elementRef,
+  nativeElements,
+  nativeSource,
+  type ElementTarget,
+} from "../device/index.js";
 import {
   registerSessionFeature,
   type SessionContext as ActionContext,
@@ -355,7 +361,7 @@ export function addPageTools(ctx: ActionContext): Record<string, ToolDef> {
       let full: string;
       let head = "";
       if (e.kind === "native") {
-        const xml = String(await hub.request("GET", hub.s(id, "/source")));
+        const xml = await nativeSource(hub, id, e);
         full = nativeElements(xml, e.platform as "android" | "ios")
           .filter((el) => !el.secure)
           .map((el) =>

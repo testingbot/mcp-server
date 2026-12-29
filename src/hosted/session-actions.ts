@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { fenceUntrusted } from "../lib/untrusted.js";
-import { HubClient, HubError, elementId, elementRef, wireLocator } from "../device/index.js";
+import {
+  HubClient,
+  HubError,
+  elementId,
+  elementRef,
+  findAll,
+  nativeSource,
+  wireLocator,
+} from "../device/index.js";
 import type { Entry } from "./session-tools.js";
 import {
   featureData,
@@ -646,12 +654,12 @@ export function addSessionActionTools(ctx: ActionContext): Record<string, ToolDe
               args: [t],
             })
           );
-        const xml = String(await hub.request("GET", hub.s(id, "/source")));
+        const xml = await nativeSource(hub, id, e);
         return xml.toLowerCase().includes(t.toLowerCase());
       };
       const elementShown = async () => {
         const wire = wireLocator(e.kind, String(args.using), String(args.value));
-        const found = ((await hub.request("POST", hub.s(id, "/elements"), wire)) ?? []) as any[];
+        const found = await findAll(hub, id, e, wire);
         for (const f of found.slice(0, 5)) {
           const el = elementId(f);
           if (!el) continue;

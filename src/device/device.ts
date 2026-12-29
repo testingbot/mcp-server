@@ -119,6 +119,62 @@ export async function pointer(hub: HubClient, id: string, kind: SessionKind, ste
   }
 }
 
+// Android can lose sight of an app: the first time the soft keyboard opens in a
+// session, some phones (Galaxy S26 and A57 on Android 16, 2026-12-29) report the
+// whole app as one empty view, and every lookup finds nothing although the app
+// is plainly on screen. It comes back by itself, about 8 s after the tap that
+// opened the keyboard; resetting UiAutomator2's accessibility cache or turning
+// on enableMultiWindows does not bring it back sooner. So: wait for it.
+const LOST_SCREEN_WAIT_MS = 10_000;
+const LOST_SCREEN_POLL_MS = 500;
+
+// Sessions whose app stayed a single view for the whole wait: that is how the
+// app is built (a game, a canvas), so it is not waited for again.
+const singleViewApps = new WeakSet<object>();
+
+function screenIsLost(source: string): boolean {
+  const views = source.match(/<(?!hierarchy\b)[A-Za-z][\w.$-]*/g) ?? [];
+  return views.length === 1;
+}
+
+// The app's screen as XML, waiting for an Android screen that went missing.
+// `on` is the session's own state object, the same one on every call.
+export async function nativeSource(
+  hub: HubClient,
+  id: string,
+  on: { platform: Platform }
+): Promise<string> {
+  const read = async () => String((await hub.request("GET", hub.s(id, "/source"))) ?? "");
+  let source = await read();
+  if (on.platform !== "android" || singleViewApps.has(on)) return source;
+  const deadline = Date.now() + LOST_SCREEN_WAIT_MS;
+  while (screenIsLost(source)) {
+    if (Date.now() >= deadline) {
+      singleViewApps.add(on);
+      break;
+    }
+    await new Promise((r) => setTimeout(r, LOST_SCREEN_POLL_MS));
+    source = await read();
+  }
+  return source;
+}
+
+// All elements matching a locator. "None" is only believed on Android when the
+// app's screen can be read (see above).
+export async function findAll(
+  hub: HubClient,
+  id: string,
+  on: { kind: SessionKind; platform: Platform },
+  locator: { using: string; value: string }
+): Promise<any[]> {
+  const find = async () =>
+    ((await hub.request("POST", hub.s(id, "/elements"), locator)) ?? []) as any[];
+  const found = await find();
+  if (found.length || on.kind !== "native" || on.platform !== "android") return found;
+  await nativeSource(hub, id, on);
+  return find();
+}
+
 // One line per element, as a person or a model reads them.
 export function formatElements(list: ElementListing): string[] {
   return list.elements.map((el) => {
@@ -251,11 +307,10 @@ export class Device {
     value: string
   ): Promise<{ total: number; elements: { id: string; label: string }[] }> {
     const { hub, sessionId: id, state: e } = this;
-    const found =
-      (await hub.request("POST", hub.s(id, "/elements"), wireLocator(e.kind, using, value))) ?? [];
+    const found = await findAll(hub, id, e, wireLocator(e.kind, using, value));
     for (const k of [...e.elements.keys()]) if (k.startsWith("f")) e.elements.delete(k);
     const elements: { id: string; label: string }[] = [];
-    for (const [i, f] of (found as any[]).slice(0, 20).entries()) {
+    for (const [i, f] of found.slice(0, 20).entries()) {
       const webId = elementId(f);
       if (!webId) continue;
       let label = "";
@@ -476,12 +531,13 @@ export class Device {
     if (args.using && args.value) {
       // Pages often repeat an element (a desktop and a mobile nav): take the
       // first one that is displayed, as a person would.
-      const found = (await hub.request(
-        "POST",
-        hub.s(id, "/elements"),
+      const found = await findAll(
+        hub,
+        id,
+        e,
         wireLocator(e.kind, String(args.using), String(args.value))
-      )) as any[];
-      const ids = (found ?? []).map(elementId).filter((x): x is string => Boolean(x));
+      );
+      const ids = found.map(elementId).filter((x): x is string => Boolean(x));
       if (ids.length === 0)
         throw new DeviceError("invalid", `No element matches ${args.using} "${args.value}".`);
       let webId: string | undefined;
@@ -544,7 +600,7 @@ export class Device {
     // Taps on native elements stay coordinate taps (XCUITest wrappers share
     // the field's accessibility id); only the position is refreshed.
     if (t.locator) {
-      const found = ((await hub.request("POST", hub.s(id, "/elements"), t.locator)) ?? []) as any[];
+      const found = await findAll(hub, id, e, t.locator);
       const ids = found
         .map(elementId)
         .filter((x): x is string => Boolean(x))
@@ -563,7 +619,7 @@ export class Device {
       if (!best) throw stale();
       return { ...t, x: best.x, y: best.y };
     }
-    const xml = String(await hub.request("GET", hub.s(id, "/source")));
+    const xml = await nativeSource(hub, id, e);
     const peers = nativeElements(xml, e.platform as "android" | "ios")
       .slice(0, MAX_ELEMENTS)
       .filter((el) => el.cls === t.cls && (t.input || (el.label || el.cls) === t.label));
@@ -584,7 +640,7 @@ export class Device {
   // What is on a native screen. An element that is still there keeps its id.
   private async listNative(): Promise<ListedElement[]> {
     const { hub, sessionId: id, state: e } = this;
-    const xml = String(await hub.request("GET", hub.s(id, "/source")));
+    const xml = await nativeSource(hub, id, e);
     const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
     const count = (keys: (string | undefined)[]) => {
       const n = new Map<string, number>();
