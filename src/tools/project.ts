@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import path from "path";
 import fs from "fs";
 import { TestingBotConfig } from "../lib/types.js";
@@ -578,15 +579,11 @@ export default function addProjectTools(
     "Find the test files in a local project: detects the framework (Playwright, Cypress, WebdriverIO, Selenium (JS), Nightwatch, Puppeteer, Jest, Mocha, Vitest, Maestro, Espresso or XCUITest) and returns the relative paths of its test files. Read-only and local: never changes files or calls TestingBot. Use it to see what can be run before setupTestingBot or runMaestroTest. Skips node_modules, build output and virtualenvs; limits with `maxDepth` / `maxResults`.",
     {
       projectRoot: z.string().min(1).describe("Absolute path to the project root to scan."),
-      maxDepth: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().min(1).max(15))
+      maxDepth: intArg(1, 15)
         .optional()
         .default(8)
         .describe("Max directory depth to walk (default 8)."),
-      maxResults: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().min(1).max(2000))
+      maxResults: intArg(1, 2000)
         .optional()
         .default(200)
         .describe("Cap on returned file paths (default 200, max 2000)."),

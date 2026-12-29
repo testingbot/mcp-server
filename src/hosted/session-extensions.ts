@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "async_hooks";
 import type { z } from "zod";
 import type { ElementTarget, HubClient, SessionKind } from "../device/index.js";
+import type { ToolCallExtra } from "../lib/types.js";
 import type { Entry, Principal } from "./session-tools.js";
 
 // Extension points of the interactive sessions (session-tools.ts). A feature
@@ -12,8 +13,15 @@ export type SessionToolDef = {
   name: string;
   description: string;
   schema: any;
-  handler: (args: any) => Promise<any>;
+  outputSchema?: any;
+  handler: (args: any, extra?: ToolCallExtra) => Promise<any>;
 };
+
+export const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+export const fail = (t: string) => ({
+  content: [{ type: "text" as const, text: t }],
+  isError: true as const,
+});
 
 // What session-tools.ts lends a feature's tools: the same handle checks,
 // element targets and "answer with a fresh screenshot" as tap and typeText.

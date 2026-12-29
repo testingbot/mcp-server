@@ -11,9 +11,12 @@ import {
 } from "../device/index.js";
 import type { Entry } from "./session-tools.js";
 import {
+  fail,
   featureData,
   registerSessionFeature,
+  text,
   type SessionContext as ActionContext,
+  type SessionToolDef as ToolDef,
 } from "./session-extensions.js";
 import { registerHostedTools, type HostedToolPolicy } from "./tool-policy.js";
 
@@ -22,16 +25,6 @@ import { registerHostedTools, type HostedToolPolicy } from "./tool-policy.js";
 // something to appear. They share session-tools.ts's handle checks, element
 // targets and "answer with a fresh screenshot" behaviour through SessionContext
 // (session-extensions.ts); this file registers them itself (bottom).
-
-type ToolDef = {
-  name: string;
-  description: string;
-  schema: any;
-  handler: (args: any) => Promise<any>;
-};
-
-const text = (t: string) => ({ content: [{ type: "text", text: t }] });
-const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
 
 // W3C WebDriver key codes (WebDriver spec, "Keyboard actions").
 export const WEB_KEYS: Record<string, string> = {

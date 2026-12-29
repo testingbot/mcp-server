@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import path from "path";
 import fs from "fs";
 import { TestingBotConfig } from "../lib/types.js";
@@ -127,15 +128,11 @@ export default function addStorageTools(server: any, testingBotApi: any, config:
     "getStorageFiles",
     `List the app files in the account's TestingBot storage, newest first, with each file's name, \`tb://\` app URL, type, version and upload time. Read-only. Use it to reuse an uploaded app instead of uploading it again, or to find the app URL${hosted ? " for startSession's `app`" : " for deleteStorageFile"}. Paginate with \`offset\` / \`limit\` (default 10, max 100).`,
     {
-      offset: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0))
+      offset: intArg({ min: 0 })
         .optional()
         .default(0)
         .describe("Offset for pagination (default: 0)"),
-      limit: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(1).max(100))
+      limit: intArg(1, 100)
         .optional()
         .default(10)
         .describe("Number of files to retrieve (default: 10, max: 100)"),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import { mobileOs, normalizeMobileOs } from "../lib/mobile-os.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { handleMCPError, isPrivateUrl, privateUrlHint, validateHttpUrl } from "../lib/utils.js";
@@ -23,9 +24,7 @@ const DesktopLiveArgsShape = {
     .string()
     .optional()
     .describe("Browser version or 'latest' (default: latest)"),
-  tunnelId: z
-    .union([z.number(), z.string().transform(Number)])
-    .pipe(z.number().int().positive())
+  tunnelId: intArg({ positive: true })
     .optional()
     .describe(
       "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
@@ -39,9 +38,7 @@ const MobileLiveArgsShape = {
   desiredOS: mobileOs().describe("Mobile platform: android or ios (any case)"),
   desiredOSVersion: z.string().describe("OS version (e.g., '13.0', '16.0')"),
   desiredDevice: z.string().describe("Device name (e.g., 'iPhone 14', 'Galaxy S23')"),
-  tunnelId: z
-    .union([z.number(), z.string().transform(Number)])
-    .pipe(z.number().int().positive())
+  tunnelId: intArg({ positive: true })
     .optional()
     .describe(
       "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
@@ -289,9 +286,7 @@ export default function addLiveTools(server: any, testingBotApi: any, config: Te
         .string()
         .optional()
         .describe("Device name for mobile (e.g., 'iPhone 14', 'Galaxy S23')"),
-      tunnelId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
+      tunnelId: intArg({ positive: true })
         .optional()
         .describe(
           "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
@@ -373,9 +368,7 @@ export default function addLiveTools(server: any, testingBotApi: any, config: Te
         .optional()
         .default("latest")
         .describe("Browser version or 'latest' (default: latest)"),
-      tunnelId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
+      tunnelId: intArg({ positive: true })
         .optional()
         .describe(
           "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."
@@ -421,9 +414,7 @@ export default function addLiveTools(server: any, testingBotApi: any, config: Te
       desiredOS: mobileOs().describe("Mobile platform: android or ios (any case)"),
       desiredOSVersion: z.string().describe("OS version (e.g., '13.0', '16.0')"),
       desiredDevice: z.string().describe("Device name (e.g., 'iPhone 14', 'Galaxy S23')"),
-      tunnelId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
+      tunnelId: intArg({ positive: true })
         .optional()
         .describe(
           "Numeric ID of a running TestingBot Tunnel (from getTunnelList) to route the session through. Needed for localhost / private-network URLs."

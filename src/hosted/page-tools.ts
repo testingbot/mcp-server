@@ -8,8 +8,11 @@ import {
   type ElementTarget,
 } from "../device/index.js";
 import {
+  fail,
   registerSessionFeature,
+  text,
   type SessionContext as ActionContext,
+  type SessionToolDef as ToolDef,
 } from "./session-extensions.js";
 import { registerHostedTools } from "./tool-policy.js";
 
@@ -22,16 +25,6 @@ import { registerHostedTools } from "./tool-policy.js";
 //  - getPageText: the readable text of the page or one element, as light
 //    markdown, length-capped and pageable.
 // Both are page content, so both come back fenced as untrusted.
-
-type ToolDef = {
-  name: string;
-  description: string;
-  schema: any;
-  handler: (args: any) => Promise<any>;
-};
-
-const text = (t: string) => ({ content: [{ type: "text", text: t }] });
-const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
 
 export const SNAPSHOT_MAX_CHARS = 24_000;
 export const SNAPSHOT_MAX_REFS = 400;

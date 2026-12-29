@@ -2,16 +2,8 @@
 import "./load-env.js";
 import { TestingBotConfig } from "./lib/types.js";
 import { loadFromCredentialsFile } from "./lib/credentials.js";
+import { usable } from "./lib/utils.js";
 import logger from "./lib/logger.js";
-
-// A value is unusable when it is empty or an unsubstituted template such as
-// `${user_config.testingbot-key}` (a .mcpb install whose optional fields were
-// left blank) or `${input:TESTINGBOT_KEY}`. Treating those as credentials would
-// override the tb_login file with a key TestingBot rejects.
-function usable(value: string | undefined): string {
-  const v = value?.trim() ?? "";
-  return /^\$\{[^}]*\}$/.test(v) ? "" : v;
-}
 
 function fromEnv(): { key: string; secret: string } {
   const key =

@@ -3,10 +3,13 @@ import { z } from "zod";
 import "./live-view.js"; // registers liveView links, handOffToUser and recording links
 import { fenceUntrusted } from "../lib/untrusted.js";
 import {
+  fail,
   runInTool,
   sessionFeatures,
+  text,
   toolInUse,
   type SessionContext,
+  type SessionToolDef as ToolDef,
 } from "./session-extensions.js";
 import logger from "../lib/logger.js";
 import type { ToolCallExtra } from "../lib/types.js";
@@ -319,16 +322,6 @@ export function sessionRegistry(): SessionRegistry {
   });
   return defaultRegistry;
 }
-
-type ToolDef = {
-  name: string;
-  description: string;
-  schema: any;
-  handler: (args: any, extra?: ToolCallExtra) => Promise<any>;
-};
-
-const text = (t: string) => ({ content: [{ type: "text", text: t }] });
-const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
 
 // A client that asked for progress hears this often while a start is awaited,
 // so it sees the call is alive (and some clients restart their timeout on it).
