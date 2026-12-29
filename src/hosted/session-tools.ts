@@ -1,6 +1,5 @@
 import crypto from "crypto";
 import { z } from "zod";
-import sharp from "sharp";
 import "./live-view.js"; // registers liveView links, handOffToUser and recording links
 import { fenceUntrusted } from "../lib/untrusted.js";
 import {
@@ -12,7 +11,23 @@ import {
 import logger from "../lib/logger.js";
 import type { ToolCallExtra } from "../lib/types.js";
 import { TUNNEL_DOCS_URL } from "../lib/mode-text.js";
-import { HubAuth, HubClient, HubError, elementId, elementRef } from "./hub-client.js";
+import {
+  Device,
+  DeviceError,
+  HubAuth,
+  HubClient,
+  HubError,
+  LOCATOR_STRATEGIES,
+  buildCapabilities as deviceCapabilities,
+  errorMessage as hubMessage,
+  formatElements,
+  isEndedSession,
+  pointer,
+  type DeviceState,
+  type Platform,
+  type SessionKind,
+  type SessionTarget,
+} from "../device/index.js";
 import { dialogNotice, isAlertOpen, noteNewTabs } from "./session-actions.js";
 import { RedisSessionStore, type SessionStore, type StoredEntry } from "./session-store.js";
 import "./page-tools.js"; // registers getPageSnapshot and getPageText
@@ -33,7 +48,11 @@ import "./page-tools.js"; // registers getPageSnapshot and getPageText
 // "not found". A restart of this process forgets the handles; the hub ends the
 // orphaned session after its idle timeout.
 
-export type SessionKind = "desktop" | "mobile-browser" | "native";
+// Driving the session itself (taps, listings, screenshots) is src/device; this
+// file adds what the hosted server needs around it: handles, users, plan
+// limits, and the tools' wording.
+export { encodeScreenshot, nativeElements, wireLocator } from "../device/index.js";
+export type { ElementTarget, SessionKind } from "../device/index.js";
 
 export interface Principal {
   sub: string;
@@ -41,38 +60,12 @@ export interface Principal {
   client?: string; // OAuth client id, for usage numbers
 }
 
-export interface ElementTarget {
-  webId?: string; // a W3C element reference
-  x?: number; // centre, in pointer (viewport / window) units
-  y?: number;
-  label: string;
-  // Native apps: how to find the element again (resource id or accessibility
-  // id), and its class, so a tap on an old id never hits whatever moved there.
-  locator?: { using: string; value: string };
-  cls?: string;
-  input?: boolean; // a text field's label is its text, which typing changes
-  // Position among listed elements of the same class (and label, unless a
-  // text field), and how many there were: the soft keyboard pans the window,
-  // so an id-less field is found again by order, not by coordinates.
-  ordinal?: number;
-  peers?: number;
-  // Native apps: what makes this the same element in the next listing, so it
-  // keeps its id. Unset when nothing does (see nativeIdentity).
-  identity?: string;
-}
-
 export const STALE_ELEMENT =
   "The screen changed since that element id was listed (it is gone or moved). Call getSessionElements again and use the new id.";
 
-// An element id that no longer stands for anything on screen. The tool wrapper
-// answers it with what is on screen now, which saves the model a call.
-class StaleElementError extends Error {}
-
-export interface Entry {
+export interface Entry extends DeviceState {
   handle: string;
   owner: string;
-  kind: SessionKind;
-  platform: "android" | "ios" | "desktop";
   state: "starting" | "ready" | "failed" | "stopped";
   hubSessionId?: string;
   error?: string;
@@ -80,12 +73,6 @@ export interface Entry {
   lastUsed: number;
   auth: HubAuth;
   pending?: Promise<void>;
-  elements: Map<string, ElementTarget>;
-  // Last native element number given out. Never reused in a session, so an id
-  // from an old listing cannot come to mean another element.
-  lastRef?: number;
-  // Pointer units per pixel of the last screenshot we returned.
-  shotScale?: number;
   description: string;
   // State of the features in session-extensions.ts (featureData).
   data?: Record<string, any>;
@@ -104,7 +91,7 @@ export interface SessionToolsOptions {
     client: string;
     handle: string;
     kind: SessionKind;
-    platform: "android" | "ios" | "desktop";
+    platform: Platform;
     real: boolean;
     readyMs: number | null;
     ok: boolean;
@@ -152,32 +139,13 @@ const isPhysical = (e: { platform: string; data?: Record<string, any> }): boolea
 
 // A tunnel's identifier (--tunnel-identifier): letters, digits and . _ - only.
 const TUNNEL_IDENTIFIER = /^[A-Za-z0-9._-]{1,100}$/;
-const MAX_ELEMENTS = 120;
 const PLAN_LOOKUP_MS = 5_000;
 const ACTION_SETTLE_MS = 300;
 
-// See closeAndroidKeyboard.
-const KEYBOARD_CLOSE_WAIT_MS = 1500;
-const KEYBOARD_GAP_PX = 50;
-const ANDROID_BLUR_SCRIPT = `
-  var a = document.activeElement, t = arguments[0];
-  if (!a || a === document.body || a === t || (t && a.contains && a.contains(t))) return false;
-  var editable = a.isContentEditable || a.tagName === "TEXTAREA" ||
-    (a.tagName === "INPUT" && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/i.test(a.type));
-  if (!editable) return false;
-  a.blur();
-  return true;`;
-const KEYBOARD_GAP_SCRIPT =
-  "return window.visualViewport ? window.innerHeight - window.visualViewport.height : 0";
-const BLOCKED_SCHEMES = /^(file|javascript|data|content|about|chrome|blob|view-source)$/;
 const screenshotArg = z
   .boolean()
   .optional()
   .describe("Return a screenshot after the action (default true).");
-// Element names (tag or class) that take text, across browsers, XCUITest and UiAutomator2.
-const INPUT_TAG =
-  /^(input|textarea|XCUIElementType(TextField|SecureTextField|SearchField|TextView)|android\.widget\.(EditText|AutoCompleteTextView|MultiAutoCompleteTextView))$/i;
-
 export class SessionRegistry {
   // This process's view. With a store, the store is the truth and these are
   // refreshed from it; the start promise and the starting token stay local.
@@ -259,7 +227,7 @@ export class SessionRegistry {
       lastRef: stored.lastRef,
       description: stored.description,
       data: stored.data ?? local?.data,
-      elements: new Map(stored.elements as [string, ElementTarget][]),
+      elements: new Map(stored.elements) as Entry["elements"],
     });
     // The process that is starting it knows best while its start is pending.
     if (!(local?.pending && local.state === "starting")) e.state = stored.state as Entry["state"];
@@ -362,21 +330,6 @@ type ToolDef = {
 const text = (t: string) => ({ content: [{ type: "text", text: t }] });
 const fail = (t: string) => ({ content: [{ type: "text", text: t }], isError: true });
 
-const LOCATOR_STRATEGIES = [
-  "css selector",
-  "xpath",
-  "id",
-  "accessibility id",
-  "link text",
-  "partial link text",
-  "-android uiautomator",
-  "-ios predicate string",
-  "-ios class chain",
-  "class name",
-  "name",
-  "tag name",
-] as const;
-
 // A client that asked for progress hears this often while a start is awaited,
 // so it sees the call is alive (and some clients restart their timeout on it).
 function startProgress(since: number) {
@@ -408,33 +361,6 @@ async function waitForStart(
 }
 
 const handleArg = z.string().describe("The sessionId returned by startSession.");
-const CSS_ESCAPE = (c: string) => c.replace(/[^\w-]/g, (ch) => `\\${ch}`);
-
-// W3C WebDriver only knows css selector, link text, partial link text, tag
-// name and xpath; Selenium clients rewrite id/name/class name to CSS before
-// sending. Browser sessions get the same rewrite; Appium takes them as they are.
-export function wireLocator(kind: SessionKind, using: string, value: string) {
-  if (kind === "native") return { using, value };
-  const q = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  switch (using) {
-    case "id":
-      return { using: "css selector", value: `[id=${q(value)}]` };
-    case "name":
-      return { using: "css selector", value: `[name=${q(value)}]` };
-    case "class name":
-      return {
-        using: "css selector",
-        value: `.${value
-          .trim()
-          .split(/\s+/)
-          .map((c) => CSS_ESCAPE(c))
-          .join(".")}`,
-      };
-    default:
-      return { using, value };
-  }
-}
-
 const locatorArgs = {
   using: z
     .enum(LOCATOR_STRATEGIES)
@@ -444,6 +370,37 @@ const locatorArgs = {
     ),
   value: z.string().optional().describe("Locator value for `using`."),
 };
+
+export function buildCapabilities(args: any): SessionTarget {
+  return deviceCapabilities(args, {
+    name: args.name || "Hosted MCP session",
+    build: "Hosted MCP",
+    idleTimeoutS: IDLE_TIMEOUT_S,
+    maxDurationS: sessionMaxMinutes(args.maxMinutes) * 60,
+  });
+}
+
+// What went wrong, in terms of the tools the model has.
+function toolMessage(err: unknown): string {
+  if (!(err instanceof DeviceError)) return hubMessage(err);
+  const d = err.details;
+  switch (err.code) {
+    case "unknown-element":
+      return `Unknown elementId ${d.elementId}. Ids are replaced by the next call of the tool that listed them (getSessionElements, findElements or getPageSnapshot); list them again.`;
+    case "stale-element":
+      return STALE_ELEMENT;
+    case "no-screenshot":
+      return `Take a screenshot with getSessionScreenshot first; ${d.what} are in its pixels.`;
+    case "not-cleared":
+      return `Could not clear the field; it still contains ${fenceUntrusted(d.left, d.kind === "native" ? "app" : "page")}.`;
+    case "no-device-name":
+      return "Set `deviceName` (from getDevices) for a mobile session.";
+    case "bad-app":
+      return "`app` must be a tb:// id from getStorageFiles or uploadRemoteFile, or an https URL.";
+    default:
+      return err.message;
+  }
+}
 
 export function testUrl(hubSessionId: string) {
   return `https://testingbot.com/members/tests/${encodeURIComponent(hubSessionId)}`;
@@ -457,274 +414,6 @@ function describeTarget(args: any): string {
     ? `app ${args.app}`
     : `${args.browserName}${args.browserVersion ? ` ${args.browserVersion}` : ""}`;
   return `${what} on ${where}${args.deviceName ? (args.realDevice === false ? ", emulator/simulator" : ", real device") : ""}`;
-}
-
-export function buildCapabilities(args: any): {
-  caps: Record<string, any>;
-  kind: SessionKind;
-  platform: Entry["platform"];
-} {
-  const isMobile = Boolean(args.deviceName) || /^(android|ios)$/i.test(String(args.platform ?? ""));
-  const platformLower = String(args.platform ?? "").toLowerCase();
-  const tb: Record<string, unknown> = {
-    name: args.name || "Hosted MCP session",
-    build: "Hosted MCP",
-    idletimeout: IDLE_TIMEOUT_S,
-    maxduration: sessionMaxMinutes(args.maxMinutes) * 60,
-  };
-  if (args.tunnelIdentifier) tb.tunnelIdentifier = String(args.tunnelIdentifier);
-  if (!isMobile) {
-    if (args.app)
-      throw new Error("`app` needs a mobile `platform` (Android or iOS) and a `deviceName`.");
-    if (args.screenResolution) tb["screen-resolution"] = args.screenResolution;
-    return {
-      kind: "desktop",
-      platform: "desktop",
-      caps: {
-        browserName: args.browserName || "chrome",
-        // Leave alert/confirm/prompt open for handleDialog; the default
-        // ("dismiss and notify") would answer them before the model sees them.
-        unhandledPromptBehavior: "ignore",
-        ...(args.browserVersion ? { browserVersion: args.browserVersion } : {}),
-        platformName: args.platform || "WIN11",
-        "tb:options": tb,
-      },
-    };
-  }
-  if (platformLower !== "android" && platformLower !== "ios") {
-    throw new Error("For a device set `platform` to 'Android' or 'iOS'.");
-  }
-  if (!args.deviceName) throw new Error("Set `deviceName` (from getDevices) for a mobile session.");
-  if (args.realDevice !== false) tb.realDevice = true;
-  const ios = platformLower === "ios";
-  const caps: Record<string, any> = {
-    platformName: ios ? "iOS" : "Android",
-    "appium:deviceName": args.deviceName,
-    ...(args.platformVersion ? { "appium:platformVersion": String(args.platformVersion) } : {}),
-    "appium:automationName": ios ? "XCUITest" : "UiAutomator2",
-    "tb:options": tb,
-  };
-  if (args.app) {
-    if (!/^(tb:\/\/|https:\/\/)/.test(String(args.app))) {
-      throw new Error(
-        "`app` must be a tb:// id from getStorageFiles or uploadRemoteFile, or an https URL."
-      );
-    }
-    caps["appium:app"] = args.app;
-    return { kind: "native", platform: ios ? "ios" : "android", caps };
-  }
-  caps.browserName = args.browserName || (ios ? "safari" : "chrome");
-  return { kind: "mobile-browser", platform: ios ? "ios" : "android", caps };
-}
-
-function isEndedSession(err: unknown): boolean {
-  return (
-    err instanceof HubError &&
-    (err.error === "invalid session id" ||
-      /terminated or not started|session .*not found|invalid session id/i.test(err.message))
-  );
-}
-
-function hubMessage(err: unknown): string {
-  if (err instanceof HubError) {
-    if (err.status === 401 || err.status === 403) {
-      return "TestingBot refused the session for this account. Check the plan includes this device or browser.";
-    }
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
-// Downscale and JPEG-encode a WebDriver screenshot so it fits a chat tool result.
-export async function encodeScreenshot(
-  base64Png: string,
-  maxSide: number
-): Promise<{ data: string; width: number; height: number; srcWidth: number }> {
-  const img = sharp(Buffer.from(base64Png, "base64"));
-  const meta = await img.metadata();
-  const srcWidth = meta.width ?? 0;
-  const srcHeight = meta.height ?? 0;
-  const scale = Math.min(1, maxSide / Math.max(srcWidth || 1, srcHeight || 1));
-  const width = Math.max(1, Math.round(srcWidth * scale));
-  const height = Math.max(1, Math.round(srcHeight * scale));
-  const buf = await img.resize(width, height).jpeg({ quality: 70 }).toBuffer();
-  return { data: buf.toString("base64"), width, height, srcWidth };
-}
-
-// Visible, interactive parts of a web page, tagged so a tap can find them again.
-const PAGE_ELEMENTS_SCRIPT = `
-const max = arguments[0];
-const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[onclick],h1,h2,h3,label';
-const out = [];
-let n = 0;
-for (const el of document.querySelectorAll(sel)) {
-  const r = el.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
-  const st = getComputedStyle(el);
-  if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') continue;
-  n += 1;
-  el.setAttribute('data-tbmcp', String(n));
-  const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
-  const t = (el.getAttribute('type') || '').toLowerCase();
-  const isField = /^(input|textarea|select)$/i.test(el.tagName);
-  const flags = [];
-  if (el.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
-  if (el.checked || el.getAttribute('aria-checked') === 'true') flags.push('checked');
-  if (el.getAttribute('aria-expanded') === 'true') flags.push('expanded');
-  let value = null;
-  if (isField && t !== 'checkbox' && t !== 'radio' && t !== 'submit' && t !== 'button') value = t === 'password' ? (el.value ? '(hidden)' : '') : String(el.value || '').slice(0, 60);
-  out.push({ n, el, tag: el.tagName.toLowerCase(), type: t || el.getAttribute('role') || '', label: t === 'password' ? (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || 'password') : label, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), st: flags, value });
-  if (out.length >= max) break;
-}
-return { elements: out, title: document.title, url: location.href, vw: innerWidth, vh: innerHeight };
-`;
-
-function parseAttrs(s: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  for (const m of s.matchAll(/([\w:-]+)="([^"]*)"/g)) attrs[m[1]] = decodeXml(m[2]);
-  return attrs;
-}
-function decodeXml(s: string) {
-  return s
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#10;/g, " ")
-    .replace(/&amp;/g, "&");
-}
-
-// Appium page source -> the elements a person would look at or tap.
-export function nativeElements(xml: string, platform: "android" | "ios") {
-  const out: {
-    cls: string;
-    label: string;
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-    tappable: boolean;
-    input: boolean;
-    secure: boolean;
-    value?: string; // a text field's content (never for password fields)
-    locator?: { using: string; value: string };
-    depth: number; // how many listed elements it is inside
-    path: string; // classes of everything it is inside
-    state: string[];
-  }[] = [];
-  // Open tags around the current one, and whether each was listed.
-  const open: { tag: string; listed: boolean }[] = [];
-  for (const m of xml.matchAll(/<(\/?)([\w.$-]+)((?:\s+[\w:.-]+="[^"]*")*)\s*(\/?)>/g)) {
-    const cls = m[2];
-    if (m[1]) {
-      const at = open.map((o) => o.tag).lastIndexOf(cls);
-      if (at >= 0) open.length = at;
-      continue;
-    }
-    const depth = open.filter((o) => o.listed).length;
-    const path = open.map((o) => o.tag).join("/");
-    const self = { tag: cls, listed: false };
-    if (!m[4]) open.push(self);
-    const a = parseAttrs(m[3]);
-    let x: number, y: number, w: number, h: number;
-    let label: string;
-    let tappable: boolean;
-    if (platform === "android") {
-      const b = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(a.bounds ?? "");
-      if (!b) continue;
-      x = +b[1];
-      y = +b[2];
-      w = +b[3] - x;
-      h = +b[4] - y;
-      label = (a.text || a["content-desc"] || "").trim();
-      tappable = a.clickable === "true" || a["long-clickable"] === "true";
-      if (a.displayed === "false") continue;
-      if (!label && !tappable) continue;
-      if (!label && a["resource-id"]) label = `#${a["resource-id"].split("/").pop()}`;
-    } else {
-      if (a.visible !== "true") continue;
-      x = Number(a.x);
-      y = Number(a.y);
-      w = Number(a.width);
-      h = Number(a.height);
-      label = (a.label || a.name || a.value || "").trim();
-      const t = (a.type || cls).replace("XCUIElementType", "");
-      tappable =
-        /^(Button|Cell|Link|TextField|SecureTextField|Switch|SearchField|TextView|Tab|Key|Slider|Image|Icon)$/.test(
-          t
-        );
-      if (!label && !tappable) continue;
-      // Containers repeat their children's labels; the children are listed.
-      if (/^(Window|Application|Other)$/.test(t)) continue;
-    }
-    if (!(w > 1 && h > 1)) continue;
-    const input = INPUT_TAG.test(cls) || INPUT_TAG.test(a.type ?? "");
-    const secure =
-      platform === "android" ? a.password === "true" : /SecureTextField$/.test(a.type || cls);
-    let locator: { using: string; value: string } | undefined;
-    if (platform === "android") {
-      // UiAutomator2's "id" adds the app package to a bare id, so a bare
-      // resource-id (React Native testID) is only found with an exact
-      // UiSelector. The accessibility id is the simplest when there is one.
-      const rid = a["resource-id"];
-      if (a["content-desc"]) locator = { using: "accessibility id", value: a["content-desc"] };
-      else if (rid && rid.includes(":id/")) locator = { using: "id", value: rid };
-      else if (rid)
-        locator = {
-          using: "-android uiautomator",
-          value: `new UiSelector().resourceId(${JSON.stringify(rid)})`,
-        };
-    } else if (a.name) {
-      locator = { using: "accessibility id", value: a.name };
-    }
-    // Android puts a field's content in text (so it is the label); XCUITest
-    // labels a field by its accessibility name and keeps the content in value.
-    const value = !input || secure ? undefined : platform === "android" ? a.text : a.value;
-    out.push({
-      cls: cls.replace(/^android\.widget\.|^XCUIElementType/, ""),
-      value: value === undefined ? undefined : value.slice(0, 80),
-      label: secure ? "(password field)" : label.slice(0, 80),
-      x,
-      y,
-      w,
-      h,
-      tappable,
-      input,
-      secure,
-      locator,
-      depth,
-      path,
-      state: nativeState(a, platform),
-    });
-    self.listed = true;
-  }
-  return out;
-}
-
-function nativeState(a: Record<string, string>, platform: "android" | "ios"): string[] {
-  const state: string[] = [];
-  if (a.enabled === "false") state.push("disabled");
-  if (a.selected === "true") state.push("selected");
-  if (platform === "android") {
-    if (a.checkable === "true") state.push(a.checked === "true" ? "checked" : "not checked");
-    if (a.focused === "true") state.push("focused");
-    if (a.scrollable === "true") state.push("scrollable");
-  } else if (/(Switch|CheckBox|Toggle)$/.test(a.type ?? "")) {
-    state.push(a.value === "1" ? "on" : "off");
-  }
-  return state;
-}
-
-type NativeElement = ReturnType<typeof nativeElements>[number];
-
-// The same element in two listings: same class, name and place in the tree. An
-// element without a name of its own (an icon button, a text field whose label
-// is what was typed) has no identity: its twin on another screen would pass for
-// it, so it gets a new id each time.
-function nativeIdentity(el: NativeElement): string | undefined {
-  const name = el.locator ? `${el.locator.using}=${el.locator.value}` : "";
-  const label = el.input || el.secure || el.label.startsWith("#") ? "" : el.label;
-  return name || label ? [el.path, el.cls, name, label].join("\u0000") : undefined;
 }
 
 export function addSessionTools(
@@ -758,234 +447,25 @@ export function addSessionTools(
     return { e, hub: registry.client(p.auth), id: e.hubSessionId };
   }
 
+  const deviceOf = (e: Entry, hub: HubClient, id: string) =>
+    new Device(hub, id, e, { screenshotMaxSide: registry.opts.screenshotMaxSide });
+
+  async function readyDevice(handle: string) {
+    const { e, hub, id } = await ready(handle);
+    return { e, hub, id, device: deviceOf(e, hub, id) };
+  }
+
   async function screenshotContent(e: Entry, hub: HubClient, id: string, caption: string) {
-    const png = await hub.request("GET", hub.s(id, "/screenshot"));
-    const shot = await encodeScreenshot(String(png), registry.opts.screenshotMaxSide);
-    // Pointer units (CSS px in a browser, window units in an app) per pixel of
-    // the image we return, so tap x/y can be given in image coordinates.
-    let pointerWidth: number | undefined;
-    try {
-      if (e.kind === "native") {
-        const rect = await hub.request("GET", hub.s(id, "/window/rect"));
-        pointerWidth = Number(rect?.width) || undefined;
-      } else {
-        const vw = await hub.request("POST", hub.s(id, "/execute/sync"), {
-          // Appium's XCUITest driver turns pointer actions in Safari into
-          // native taps in screen points, and the screenshot is the whole
-          // screen; elsewhere both are the CSS viewport.
-          script: e.platform === "ios" ? "return window.screen.width" : "return window.innerWidth",
-          args: [],
-        });
-        pointerWidth = Number(vw) || undefined;
-      }
-    } catch {
-      pointerWidth = undefined;
-    }
-    e.shotScale = pointerWidth ? pointerWidth / shot.width : undefined;
+    const shot = await deviceOf(e, hub, id).screenshot();
     return {
       content: [
-        { type: "image", data: shot.data, mimeType: "image/jpeg" },
+        { type: "image", data: shot.data, mimeType: shot.mimeType },
         {
           type: "text",
           text: `${caption} Screenshot ${shot.width}x${shot.height} px; tap and swipe x/y are in these pixels.`.trim(),
         },
       ],
     };
-  }
-
-  async function resolveTarget(
-    e: Entry,
-    hub: HubClient,
-    id: string,
-    args: any,
-    preferInput = false
-  ): Promise<ElementTarget> {
-    if (args.elementId) {
-      // Refs may come back as "@s12" or "ref=s12", as the snapshot prints them.
-      const key = String(args.elementId)
-        .trim()
-        .replace(/^@|^\[?ref=|\]$/g, "");
-      const t = e.elements.get(key);
-      if (!t) {
-        throw new StaleElementError(
-          `Unknown elementId ${args.elementId}. Ids are replaced by the next call of the tool that listed them (getSessionElements, findElements or getPageSnapshot); list them again.`
-        );
-      }
-      if (t.webId === undefined && t.x === undefined)
-        throw new Error("That element has no position.");
-      if (e.kind === "native") return refindNative(hub, id, e, t);
-      return t;
-    }
-    if (args.using && args.value) {
-      // Pages often repeat an element (a desktop and a mobile nav): take the
-      // first one that is displayed, as a person would.
-      const found = (await hub.request(
-        "POST",
-        hub.s(id, "/elements"),
-        wireLocator(e.kind, String(args.using), String(args.value))
-      )) as any[];
-      const ids = (found ?? []).map(elementId).filter((x): x is string => Boolean(x));
-      if (ids.length === 0) throw new Error(`No element matches ${args.using} "${args.value}".`);
-      let webId: string | undefined;
-      for (const candidate of ids.slice(0, 10)) {
-        const enc = encodeURIComponent(candidate);
-        const shown = await hub
-          .request("GET", hub.s(id, `/element/${enc}/displayed`))
-          .catch(() => true);
-        if (!shown) continue;
-        if (!preferInput) {
-          webId = candidate;
-          break;
-        }
-        // A label and its field can share an accessibility id: type into the field.
-        const tag = String(
-          (await hub.request("GET", hub.s(id, `/element/${enc}/name`)).catch(() => "")) ?? ""
-        );
-        if (INPUT_TAG.test(tag)) {
-          webId = candidate;
-          break;
-        }
-        webId ??= candidate;
-      }
-      if (!webId) {
-        throw new Error(
-          `${ids.length} element(s) match ${args.using} "${args.value}", but none is visible. Open the menu or scroll first, then try again.`
-        );
-      }
-      return { webId, label: `${args.using} "${args.value}"` };
-    }
-    if (typeof args.x === "number" && typeof args.y === "number") {
-      if (!e.shotScale)
-        throw new Error(
-          "Take a screenshot with getSessionScreenshot first; x/y are in its pixels."
-        );
-      return {
-        x: Math.round(args.x * e.shotScale),
-        y: Math.round(args.y * e.shotScale),
-        label: `(${args.x}, ${args.y})`,
-      };
-    }
-    throw new Error(
-      "Give an elementId, a locator (using + value), or x and y from the last screenshot."
-    );
-  }
-
-  // A native element id is a promise about the screen at listing time. Find
-  // the element again: by its locator when it has one (closest match to where
-  // it was), else by class, label and position in the current page source.
-  async function refindNative(
-    hub: HubClient,
-    id: string,
-    e: Entry,
-    t: ElementTarget
-  ): Promise<ElementTarget> {
-    // Taps on native elements stay coordinate taps (XCUITest wrappers share
-    // the field's accessibility id); only the position is refreshed.
-    if (t.locator) {
-      const found = ((await hub.request("POST", hub.s(id, "/elements"), t.locator)) ?? []) as any[];
-      const ids = found
-        .map(elementId)
-        .filter((x): x is string => Boolean(x))
-        .slice(0, 5);
-      let best: { x: number; y: number; d: number } | undefined;
-      for (const candidate of ids) {
-        const r = await hub
-          .request("GET", hub.s(id, `/element/${candidate}/rect`))
-          .catch(() => null);
-        if (!r || !(r.width > 0) || !(r.height > 0)) continue;
-        const x = Math.round(r.x + r.width / 2);
-        const y = Math.round(r.y + r.height / 2);
-        const d = Math.hypot(x - (t.x ?? 0), y - (t.y ?? 0));
-        if (!best || d < best.d) best = { x, y, d };
-      }
-      if (!best) throw new StaleElementError(STALE_ELEMENT);
-      return { ...t, x: best.x, y: best.y };
-    }
-    const xml = String(await hub.request("GET", hub.s(id, "/source")));
-    const peers = nativeElements(xml, e.platform as "android" | "ios")
-      .slice(0, MAX_ELEMENTS)
-      .filter((el) => el.cls === t.cls && (t.input || (el.label || el.cls) === t.label));
-    // Same number of such elements as when listed: take the same one, wherever
-    // it is now. Otherwise only an element still at the same spot will do.
-    const same =
-      t.peers !== undefined && peers.length === t.peers && t.ordinal !== undefined
-        ? peers[t.ordinal]
-        : peers.find(
-            (el) =>
-              Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
-              Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
-          );
-    if (!same) throw new StaleElementError(STALE_ELEMENT);
-    return { ...t, x: Math.round(same.x + same.w / 2), y: Math.round(same.y + same.h / 2) };
-  }
-
-  // Lists what is on a native screen, one line per element, indented under the
-  // listed element it is inside. An element that is still there keeps its id.
-  async function listNative(e: Entry, hub: HubClient, id: string): Promise<string[]> {
-    const xml = String(await hub.request("GET", hub.s(id, "/source")));
-    const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
-    const count = (keys: (string | undefined)[]) => {
-      const n = new Map<string, number>();
-      for (const k of keys) if (k !== undefined) n.set(k, (n.get(k) ?? 0) + 1);
-      return n;
-    };
-    const peerKey = (el: NativeElement) => (el.input ? el.cls : `${el.cls}\u0000${el.label}`);
-    const peerCount = count(els.map(peerKey));
-    // Only an element that is one of a kind, before and now, is surely the same
-    // one: of three "Delete" buttons nobody can tell which row went away.
-    const before = [...e.elements.entries()].filter(([k]) => k.startsWith("e"));
-    const countBefore = count(before.map(([, t]) => t.identity));
-    const countNow = count(els.map(nativeIdentity));
-    const known = new Map<string, string>();
-    for (const [k, t] of before)
-      if (t.identity !== undefined && countBefore.get(t.identity) === 1) known.set(t.identity, k);
-    for (const [k] of before) e.elements.delete(k);
-
-    const seen = new Map<string, number>();
-    return els.map((el) => {
-      const identity = nativeIdentity(el);
-      const kept =
-        identity !== undefined && countNow.get(identity) === 1 ? known.get(identity) : undefined;
-      const key = kept ?? `e${(e.lastRef = (e.lastRef ?? 0) + 1)}`;
-      const ordinal = seen.get(peerKey(el)) ?? 0;
-      seen.set(peerKey(el), ordinal + 1);
-      e.elements.set(key, {
-        x: Math.round(el.x + el.w / 2),
-        y: Math.round(el.y + el.h / 2),
-        label: el.label || el.cls,
-        locator: el.locator,
-        cls: el.cls,
-        input: el.input,
-        ordinal,
-        peers: peerCount.get(peerKey(el)),
-        identity,
-      });
-      const shown = el.secure ? "(password field)" : el.label || "(no label)";
-      const value =
-        el.input && !el.secure && el.value !== undefined && el.value !== el.label
-          ? ` value "${el.value}"`
-          : "";
-      const state = el.state.length ? ` (${el.state.join(", ")})` : "";
-      return `${"  ".repeat(Math.min(el.depth, 8))}${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${shown}${value}${state}`;
-    });
-  }
-
-  async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
-    await hub.request("POST", hub.s(id, "/actions"), {
-      actions: [
-        {
-          type: "pointer",
-          id: "finger1",
-          parameters: { pointerType: kind === "desktop" ? "mouse" : "touch" },
-          actions: steps,
-        },
-      ],
-    });
-    try {
-      await hub.request("DELETE", hub.s(id, "/actions"));
-    } catch {
-      // Some drivers do not implement releaseActions; nothing is held anyway.
-    }
   }
 
   // Actions answer with what the screen shows now, so the model needs no extra
@@ -1137,7 +617,7 @@ export function addSessionTools(
       try {
         built = buildCapabilities({ ...args, tunnelIdentifier });
       } catch (err) {
-        return fail(hubMessage(err));
+        return fail(toolMessage(err));
       }
       if (args.url && !/^https?:\/\//i.test(String(args.url)))
         return fail("`url` must start with http:// or https://.");
@@ -1181,12 +661,15 @@ export function addSessionTools(
       const hub = registry.client(p.auth);
       e.pending = (async () => {
         try {
-          const s = await hub.newSession(built.caps, registry.opts.sessionStartTimeoutMs);
-          e.hubSessionId = s.sessionId;
+          const device = await Device.start(hub, built, {
+            timeoutMs: registry.opts.sessionStartTimeoutMs,
+            state: e,
+          });
+          e.hubSessionId = device.sessionId;
           if (args.url && e.kind !== "native") {
             await hub.request(
               "POST",
-              hub.s(s.sessionId, "/url"),
+              hub.s(device.sessionId, "/url"),
               { url: String(args.url) },
               60_000
             );
@@ -1395,44 +878,12 @@ export function addSessionTools(
         .describe("Only list elements whose text, tag or type contains this (case-insensitive)."),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
-      const lines: string[] = [];
-      if (e.kind === "native") {
-        lines.push(...(await listNative(e, hub, id)));
-      } else {
-        for (const k of [...e.elements.keys()]) if (k.startsWith("e")) e.elements.delete(k);
-        const page = await hub.request("POST", hub.s(id, "/execute/sync"), {
-          script: PAGE_ELEMENTS_SCRIPT,
-          args: [MAX_ELEMENTS],
-        });
-        lines.push(`Page: ${page?.title ?? ""} ${page?.url ?? ""}`);
-        for (const el of page?.elements ?? []) {
-          const key = `e${el.n}`;
-          let webId = elementId(el.el) ?? undefined;
-          if (!webId) {
-            const found = await hub
-              .request("POST", hub.s(id, "/element"), {
-                using: "css selector",
-                value: `[data-tbmcp="${el.n}"]`,
-              })
-              .catch(() => null);
-            webId = elementId(found) ?? undefined;
-          }
-          e.elements.set(key, {
-            webId,
-            x: el.x,
-            y: el.y,
-            label: el.label || el.tag,
-          });
-          const st = [
-            ...(Array.isArray(el.st) ? el.st : []),
-            ...(typeof el.value === "string" && el.value !== "" ? [`value "${el.value}"`] : []),
-          ];
-          lines.push(
-            `${key} ${el.tag}${el.type ? `[${el.type}]` : ""}: ${el.label || "(no label)"}${st.length ? ` (${st.join(", ")})` : ""}`
-          );
-        }
-      }
+      const { e, device } = await readyDevice(args.sessionId);
+      const list = await device.elements();
+      const lines = [
+        ...(list.page ? [`Page: ${list.page.title} ${list.page.url}`] : []),
+        ...formatElements(list),
+      ];
       if (lines.length === 0 || (e.kind !== "native" && lines.length === 1))
         lines.push("No visible elements found; use a screenshot and x/y.");
       let shown = lines;
@@ -1454,67 +905,16 @@ export function addSessionTools(
       "Find elements with a WebDriver/Appium locator (css selector, xpath, id, accessibility id, -android uiautomator, -ios predicate string, -ios class chain). Returns up to 20 with an elementId each for tap and typeText.",
     schema: { sessionId: handleArg, using: locatorArgs.using.unwrap(), value: z.string() },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
-      const found =
-        (await hub.request(
-          "POST",
-          hub.s(id, "/elements"),
-          wireLocator(e.kind, String(args.using), String(args.value))
-        )) ?? [];
-      for (const k of [...e.elements.keys()]) if (k.startsWith("f")) e.elements.delete(k);
-      const lines: string[] = [];
-      for (const [i, f] of (found as any[]).slice(0, 20).entries()) {
-        const webId = elementId(f);
-        if (!webId) continue;
-        let label = "";
-        try {
-          label = String((await hub.request("GET", hub.s(id, `/element/${webId}/text`))) ?? "")
-            .trim()
-            .slice(0, 80);
-        } catch {
-          label = "";
-        }
-        const key = `f${i + 1}`;
-        e.elements.set(key, { webId, label });
-        lines.push(`${key}: ${label || "(no text)"}`);
-      }
+      const { e, device } = await readyDevice(args.sessionId);
+      const { total, elements } = await device.find(String(args.using), String(args.value));
+      const lines = elements.map((el) => `${el.id}: ${el.label || "(no text)"}`);
       return text(
         lines.length
-          ? `${found.length} found.\n${fenceUntrusted(lines.join("\n"), e.kind === "native" ? "app" : "page")}`
+          ? `${total} found.\n${fenceUntrusted(lines.join("\n"), e.kind === "native" ? "app" : "page")}`
           : `No element matches ${args.using} "${args.value}".`
       );
     },
   };
-
-  // Real Android Chrome: after typeText the soft keyboard is still up, and a
-  // WebDriver element click lands while it closes and the viewport grows back.
-  // Chrome reports success but the click goes nowhere (a login form stayed
-  // unsubmitted on a Galaxy S23; reproduced with plain WebDriver, 2026-12-18).
-  // Blurring the focused field first and waiting until the visual viewport is
-  // full height again made the same click submit. Skipped when the target is
-  // the focused field itself or nothing editable has focus. Never fails the tap.
-  async function closeAndroidKeyboard(hub: HubClient, id: string, webId: string) {
-    try {
-      const blurred = await hub.request("POST", hub.s(id, "/execute/sync"), {
-        script: ANDROID_BLUR_SCRIPT,
-        args: [elementRef(webId)],
-      });
-      if (!blurred) return;
-      const deadline = Date.now() + KEYBOARD_CLOSE_WAIT_MS;
-      while (Date.now() < deadline) {
-        const gap = Number(
-          await hub.request("POST", hub.s(id, "/execute/sync"), {
-            script: KEYBOARD_GAP_SCRIPT,
-            args: [],
-          })
-        );
-        if (!(gap > KEYBOARD_GAP_PX)) return;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-    } catch (err) {
-      if (isEndedSession(err)) throw err;
-    }
-  }
 
   tools.tap = {
     name: "tap",
@@ -1529,58 +929,14 @@ export function addSessionTools(
       y: z.number().optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
-      const t = await resolveTarget(e, hub, id, args);
-      const webId = t.webId;
-      if (webId) {
-        if (e.kind === "mobile-browser" && e.platform === "android") {
-          await closeAndroidKeyboard(hub, id, webId);
-        }
-        await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(webId)}/click`));
-      } else {
-        await pointer(hub, id, e.kind, [
-          { type: "pointerMove", duration: 0, x: t.x, y: t.y, origin: "viewport" },
-          { type: "pointerDown", button: 0 },
-          { type: "pause", duration: 80 },
-          { type: "pointerUp", button: 0 },
-        ]);
-      }
+      const { e, hub, id, device } = await readyDevice(args.sessionId);
+      const t = await device.tap(args);
       const shownLabel = args.elementId
         ? fenceUntrusted(t.label, e.kind === "native" ? "app" : "page")
         : t.label;
       return afterAction(e, hub, id, `Tapped ${shownLabel}.`, args);
     },
   };
-
-  // WebDriver clear, then backspaces for drivers where clear does nothing
-  // (XCUITest number pads). Fails loudly rather than appending to old text.
-  async function clearField(e: Entry, hub: HubClient, id: string, webId: string) {
-    const enc = encodeURIComponent(webId);
-    await hub.request("POST", hub.s(id, `/element/${enc}/clear`)).catch(() => null);
-    // What the field holds: a DOM property in a browser, the value attribute in
-    // XCUITest (its text is the label), the text in UiAutomator2.
-    const path =
-      e.kind !== "native"
-        ? `/element/${enc}/property/value`
-        : e.platform === "ios"
-          ? `/element/${enc}/attribute/value`
-          : `/element/${enc}/text`;
-    const current = async () =>
-      String((await hub.request("GET", hub.s(id, path)).catch(() => "")) ?? "");
-    let left = await current();
-    if (!left) return;
-    const backspaces = "\uE003".repeat(Math.min(left.length + 2, 200));
-    await hub.request("POST", hub.s(id, `/element/${enc}/value`), {
-      text: backspaces,
-      value: [...backspaces],
-    });
-    left = await current();
-    if (left) {
-      throw new Error(
-        `Could not clear the field; it still contains ${fenceUntrusted(left.slice(0, 40), e.kind === "native" ? "app" : "page")}.`
-      );
-    }
-  }
 
   tools.typeText = {
     name: "typeText",
@@ -1596,41 +952,8 @@ export function addSessionTools(
       submit: z.boolean().optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
-      let webId: string | undefined;
-      if (args.elementId || (args.using && args.value)) {
-        const t = await resolveTarget(e, hub, id, args, true);
-        webId = t.webId;
-        if (!webId && t.x !== undefined) {
-          await pointer(hub, id, e.kind, [
-            { type: "pointerMove", duration: 0, x: t.x, y: t.y, origin: "viewport" },
-            { type: "pointerDown", button: 0 },
-            { type: "pause", duration: 80 },
-            { type: "pointerUp", button: 0 },
-          ]);
-        }
-      }
-      if (!webId) {
-        webId =
-          elementId(await hub.request("GET", hub.s(id, "/element/active")).catch(() => null)) ??
-          undefined;
-      }
-      const value = String(args.text) + (args.submit ? "" : "");
-      if (webId) {
-        if (args.clear) await clearField(e, hub, id, webId);
-        await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(webId)}/value`), {
-          text: value,
-          value: [...value],
-        });
-      } else {
-        const keys = [...value].flatMap((c) => [
-          { type: "keyDown", value: c },
-          { type: "keyUp", value: c },
-        ]);
-        await hub.request("POST", hub.s(id, "/actions"), {
-          actions: [{ type: "key", id: "keyboard", actions: keys }],
-        });
-      }
+      const { e, hub, id, device } = await readyDevice(args.sessionId);
+      await device.type({ ...args, text: String(args.text) });
       return afterAction(
         e,
         hub,
@@ -1655,64 +978,13 @@ export function addSessionTools(
       toY: z.number().optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
-      if (e.kind !== "native" && args.direction) {
-        const dy = args.direction === "up" ? 1 : args.direction === "down" ? -1 : 0;
-        const dx = args.direction === "left" ? 1 : args.direction === "right" ? -1 : 0;
-        await hub.request("POST", hub.s(id, "/execute/sync"), {
-          script:
-            "window.scrollBy(arguments[0] * innerWidth * 0.7, arguments[1] * innerHeight * 0.7)",
-          args: [dx, dy],
-        });
-        return afterAction(e, hub, id, `Scrolled (finger ${args.direction}).`, args);
-      }
-      let from: [number, number], to: [number, number];
-      if (args.direction) {
-        const rect = await hub.request("GET", hub.s(id, "/window/rect"));
-        const w = Number(rect.width),
-          h = Number(rect.height);
-        const cx = Math.round(w / 2),
-          cy = Math.round(h / 2);
-        const dy = Math.round(h * 0.3),
-          dx = Math.round(w * 0.35);
-        const map: Record<string, [[number, number], [number, number]]> = {
-          up: [
-            [cx, cy + dy],
-            [cx, cy - dy],
-          ],
-          down: [
-            [cx, cy - dy],
-            [cx, cy + dy],
-          ],
-          left: [
-            [cx + dx, cy],
-            [cx - dx, cy],
-          ],
-          right: [
-            [cx - dx, cy],
-            [cx + dx, cy],
-          ],
-        };
-        [from, to] = map[args.direction];
-      } else if ([args.fromX, args.fromY, args.toX, args.toY].every((v) => typeof v === "number")) {
-        if (!e.shotScale)
-          return fail(
-            "Take a screenshot with getSessionScreenshot first; coordinates are in its pixels."
-          );
-        const s = e.shotScale;
-        from = [Math.round(args.fromX * s), Math.round(args.fromY * s)];
-        to = [Math.round(args.toX * s), Math.round(args.toY * s)];
-      } else {
-        return fail("Give a direction, or fromX, fromY, toX and toY.");
-      }
-      await pointer(hub, id, e.kind, [
-        { type: "pointerMove", duration: 0, x: from[0], y: from[1], origin: "viewport" },
-        { type: "pointerDown", button: 0 },
-        { type: "pause", duration: 100 },
-        { type: "pointerMove", duration: 400, x: to[0], y: to[1], origin: "viewport" },
-        { type: "pointerUp", button: 0 },
-      ]);
-      return afterAction(e, hub, id, `Swiped ${args.direction ?? "as given"}.`, args);
+      const { e, hub, id, device } = await readyDevice(args.sessionId);
+      const how = await device.swipe(args);
+      const done =
+        how === "scrolled"
+          ? `Scrolled (finger ${args.direction}).`
+          : `Swiped ${args.direction ?? "as given"}.`;
+      return afterAction(e, hub, id, done, args);
     },
   };
 
@@ -1726,50 +998,9 @@ export function addSessionTools(
       button: z.enum(["home", "back", "enter", "landscape", "portrait"]),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
-      const b = args.button;
-      if (b === "landscape" || b === "portrait") {
-        if (e.platform === "desktop") return fail("Desktop browsers cannot rotate.");
-        await hub.request("POST", hub.s(id, "/orientation"), { orientation: b.toUpperCase() });
-      } else if (b === "back" && e.kind !== "native") {
-        await hub.request("POST", hub.s(id, "/back"));
-      } else if (b === "enter" && e.platform === "desktop") {
-        await hub.request("POST", hub.s(id, "/actions"), {
-          actions: [
-            {
-              type: "key",
-              id: "keyboard",
-              actions: [
-                { type: "keyDown", value: "" },
-                { type: "keyUp", value: "" },
-              ],
-            },
-          ],
-        });
-      } else if (e.platform === "android") {
-        const code = { home: 3, back: 4, enter: 66 }[b as "home" | "back" | "enter"];
-        await hub.request("POST", hub.s(id, "/appium/device/press_keycode"), { keycode: code });
-      } else if (e.platform === "ios") {
-        if (b === "back") return fail("iOS has no back button; tap the app's own back control.");
-        if (b === "home") {
-          await hub.request("POST", hub.s(id, "/execute/sync"), {
-            script: "mobile: pressButton",
-            args: [{ name: "home" }],
-          });
-        } else {
-          const active = elementId(
-            await hub.request("GET", hub.s(id, "/element/active")).catch(() => null)
-          );
-          if (!active) return fail("No field has focus to press Enter in.");
-          await hub.request("POST", hub.s(id, `/element/${encodeURIComponent(active)}/value`), {
-            text: "\n",
-            value: ["\n"],
-          });
-        }
-      } else {
-        return fail(`${b} is not available on desktop browsers.`);
-      }
-      return afterAction(e, hub, id, `Pressed ${b}.`, args);
+      const { e, hub, id, device } = await readyDevice(args.sessionId);
+      await device.press(args.button);
+      return afterAction(e, hub, id, `Pressed ${args.button}.`, args);
     },
   };
 
@@ -1778,16 +1009,9 @@ export function addSessionTools(
     description: "Open a URL in the session's browser, or a deep link in a native app session.",
     schema: { sessionId: handleArg, url: z.string(), screenshot: screenshotArg },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, hub, id, device } = await readyDevice(args.sessionId);
       const url = String(args.url);
-      const scheme = /^([a-z][\w+.-]*):/i.exec(url)?.[1]?.toLowerCase();
-      if (!scheme || !/^[a-z][\w+.-]*:\/\//i.test(url))
-        return fail("Give a full URL, e.g. https://example.com.");
-      // Browsers: web pages only (no file:, javascript:, data:, chrome:).
-      // Apps: deep links, but not schemes that read local files or run code.
-      if (e.kind !== "native" ? !/^https?$/.test(scheme) : BLOCKED_SCHEMES.test(scheme))
-        return fail(`${scheme}: URLs are not allowed here.`);
-      await hub.request("POST", hub.s(id, "/url"), { url }, 55_000);
+      await device.openUrl(url);
       return afterAction(e, hub, id, `Opened ${url}.`, args);
     },
   };
@@ -1802,16 +1026,16 @@ export function addSessionTools(
       args: z.array(z.any()).optional(),
     },
     handler: async (args: any) => {
-      const { e, hub, id } = await ready(args.sessionId);
+      const { e, device } = await readyDevice(args.sessionId);
       if (e.kind === "native") return fail("executeScript only works in browser sessions.");
       if (/^\s*mobile\s*:/i.test(String(args.script)))
         return fail("Appium mobile: commands are not available here.");
       let result: unknown;
       try {
-        result = await hub.request("POST", hub.s(id, "/execute/sync"), {
-          script: String(args.script),
-          args: Array.isArray(args.args) ? args.args : [],
-        });
+        result = await device.execute(
+          String(args.script),
+          Array.isArray(args.args) ? args.args : []
+        );
       } catch (err) {
         // A script error carries the page's own text (throw new Error(...)).
         if (isEndedSession(err)) throw err;
@@ -1881,7 +1105,8 @@ export function addSessionTools(
   };
   const context: SessionContext = {
     ready,
-    resolveTarget,
+    resolveTarget: (e, hub, id, args, preferInput) =>
+      deviceOf(e, hub, id).resolveTarget(args, preferInput),
     afterAction,
     pointer,
     sessionIdArg: handleArg,
@@ -1906,7 +1131,8 @@ export function addSessionTools(
     const e = principal && registry.local(String(handle ?? ""), principal.sub);
     if (!e || e.kind !== "native" || !e.hubSessionId) return undefined;
     try {
-      const lines = await listNative(e, registry.client(principal.auth), e.hubSessionId);
+      const device = deviceOf(e, registry.client(principal.auth), e.hubSessionId);
+      const lines = formatElements(await device.elements());
       if (!lines.length) return undefined;
       return `Nothing was done. On screen now, with ids you can use:\n${fenceUntrusted(lines.join("\n"), "app")}`;
     } catch {
@@ -1938,10 +1164,13 @@ export function addSessionTools(
         await persist();
         return out;
       } catch (err) {
-        if (err instanceof StaleElementError) {
+        if (
+          err instanceof DeviceError &&
+          (err.code === "stale-element" || err.code === "unknown-element")
+        ) {
           const now = await screenNow(args?.sessionId);
           await persist();
-          return fail(now ? `${err.message}\n${now}` : err.message);
+          return fail(now ? `${toolMessage(err)}\n${now}` : toolMessage(err));
         }
         if (!isEndedSession(err)) await persist();
         if (
@@ -1967,7 +1196,7 @@ export function addSessionTools(
             `This session has ended: TestingBot closes a session after ${IDLE_MIN} idle minutes or when it reaches its maxMinutes (default ${DEFAULT_MAX_MINUTES}), or when it is stopped from the dashboard. Start a new one with startSession.`
           );
         }
-        return fail(hubMessage(err));
+        return fail(toolMessage(err));
       }
     };
   }
