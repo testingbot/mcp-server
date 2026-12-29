@@ -2,6 +2,7 @@ import { z } from "zod";
 import path from "path";
 import fs from "fs";
 import { TestingBotConfig } from "../lib/types.js";
+import { intArg } from "../lib/tool-schema.js";
 import { isHosted, startTunnelHint } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
 import { fenceUntrusted } from "../lib/untrusted.js";
@@ -25,9 +26,7 @@ const TEST_EXTENSIONS: Record<AppAutomateFramework, Set<string>> = {
 };
 
 const frameworkSchema = z.enum(["espresso", "xcuitest"]).describe("Test framework");
-const projectIdSchema = z
-  .union([z.number(), z.string().transform(Number)])
-  .pipe(z.number().int().positive());
+const projectIdSchema = intArg({ positive: true });
 
 function validateUploadPath(input: string, allowed: Set<string>): string {
   const resolved = path.resolve(input);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boolArg, intArg } from "../lib/tool-schema.js";
 import { TestingBotConfig, ToolCallExtra } from "../lib/types.js";
 import { handleMCPError, sanitizeSessionId, sleep } from "../lib/utils.js";
 import logger from "../lib/logger.js";
@@ -44,12 +45,6 @@ const POLL_INTERVAL_MS = 3_000;
 const TASK_WAIT_MS = 10 * 60_000;
 
 const unfinished = (a: AiAnalysis) => a.status === "pending" || a.status === "running";
-
-const intArg = (min: number, max: number) =>
-  z.union([z.number(), z.string().transform(Number)]).pipe(z.number().int().min(min).max(max));
-
-const boolArg = () =>
-  z.union([z.boolean(), z.string().transform((s) => s === "true")]).pipe(z.boolean());
 
 function requireTestId(raw: string): string {
   const id = sanitizeSessionId(raw);

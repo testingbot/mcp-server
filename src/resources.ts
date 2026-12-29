@@ -79,8 +79,21 @@ async function fetchLogTail(url: string): Promise<string> {
   return readResponseTail(response, MAX_LOG_BYTES);
 }
 
+export interface ResourceApiClient {
+  getTestDetails(
+    sessionId: string,
+    opts?: Record<string, unknown>
+  ): Promise<{ logs?: Record<string, string | undefined> } & Record<string, unknown>>;
+  getTestsForBuild(buildId: string): Promise<unknown>;
+  request(opts: {
+    method: string;
+    url: string;
+    data?: Record<string, unknown>;
+  }): Promise<{ data?: Array<{ flaky?: boolean }>; meta?: unknown }>;
+}
+
 export async function readResource(
-  testingBotApi: any,
+  testingBotApi: ResourceApiClient,
   uri: string
 ): Promise<{ contents: Contents[] }> {
   let parsed: URL;
@@ -132,7 +145,7 @@ export async function readResource(
       url: "/insights/test-cases",
       data: { sort: "flaky", sort_order: "desc", time_range: range, count: 50 },
     });
-    const rows = Array.isArray(body?.data) ? body.data.filter((r: any) => r?.flaky) : [];
+    const rows = Array.isArray(body?.data) ? body.data.filter((r) => Boolean(r?.flaky)) : [];
     return { contents: [json(uri, { time_range: range, flaky_tests: rows, meta: body?.meta })] };
   }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boolArg, intArg, numArg } from "../lib/tool-schema.js";
 import { TestingBotConfig } from "../lib/types.js";
 import {
   handleMCPError,
@@ -37,18 +38,11 @@ export default function addScreenshotTools(
         .optional()
         .default("1920x1080")
         .describe("Screen resolution (e.g., '1920x1080')"),
-      waitTime: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0).max(60))
+      waitTime: numArg({ min: 0, max: 60 })
         .optional()
         .default(5)
         .describe("Time to wait before taking screenshot (in seconds, max 60)"),
-      fullPage: z
-        .union([z.boolean(), z.string().transform((s) => s === "true")])
-        .pipe(z.boolean())
-        .optional()
-        .default(false)
-        .describe("Capture full page or just viewport"),
+      fullPage: boolArg().optional().default(false).describe("Capture full page or just viewport"),
     },
     async (args: {
       url: string;
@@ -151,15 +145,11 @@ export default function addScreenshotTools(
     "getScreenshotList",
     "List the account's earlier screenshot jobs (from takeScreenshot), newest first, with each job's ID, state and creation time. Read-only. Use it to find an ID for retrieveScreenshots. Paginate with `offset` / `limit` (default 10, max 100).",
     {
-      offset: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0))
+      offset: intArg({ min: 0 })
         .optional()
         .default(0)
         .describe("Offset for pagination (default: 0)"),
-      limit: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(1).max(100))
+      limit: intArg(1, 100)
         .optional()
         .default(10)
         .describe("Number of screenshot jobs to retrieve (default: 10, max: 100)"),

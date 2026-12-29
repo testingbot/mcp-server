@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { boolArg, intArg } from "../lib/tool-schema.js";
 import { handleMCPError } from "../lib/utils.js";
 import { fenceUntrusted } from "../lib/untrusted.js";
 import logger from "../lib/logger.js";
@@ -9,12 +10,6 @@ import logger from "../lib/logger.js";
 // The per-region AI descriptions are written by TestingBot when a run fails,
 // only for accounts whose owner turned on AI region names; reading a run never
 // sends anything to an AI provider.
-
-const intArg = (min: number, max: number) =>
-  z.union([z.number(), z.string().transform(Number)]).pipe(z.number().int().min(min).max(max));
-
-const boolArg = () =>
-  z.union([z.boolean(), z.string().transform((s) => s === "true")]).pipe(z.boolean());
 
 interface VisualRunSummary {
   id: number;

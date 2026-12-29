@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TestingBotConfig } from "../lib/types.js";
+import { boolArg, intArg } from "../lib/tool-schema.js";
 import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError, sanitizeSessionId } from "../lib/utils.js";
 import logger from "../lib/logger.js";
@@ -62,25 +63,19 @@ export default function addLogTools(server: any, testingBotApi: any, config: Tes
         .describe(
           `Which log types to fetch. Defaults to every type available on the test. Valid: ${SUPPORTED_LOG_TYPES.join(", ")}.`
         ),
-      failuresOnly: z
-        .union([z.boolean(), z.string().transform((s) => s === "true")])
-        .pipe(z.boolean())
+      failuresOnly: boolArg()
         .optional()
         .default(false)
         .describe(
           "If true, only return lines that match error/exception/stack-trace patterns (plus 1 line of context above/below)."
         ),
-      maxBytesPerLog: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().min(1000).max(1_000_000))
+      maxBytesPerLog: intArg(1000, 1_000_000)
         .optional()
         .default(50_000)
         .describe(
           "Truncate each log to the last N bytes (default 50000, max 1000000). Failure context typically lives near the end."
         ),
-      timeoutMs: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().min(1000).max(60_000))
+      timeoutMs: intArg(1000, 60_000)
         .optional()
         .default(15_000)
         .describe("Per-log fetch timeout in milliseconds (default 15000)."),

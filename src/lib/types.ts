@@ -36,7 +36,7 @@ export interface Test {
   platform: string;
   duration: number;
   created_at: string;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface Build {
@@ -44,7 +44,7 @@ export interface Build {
   name: string;
   tests: number;
   created_at: string;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 // Shape of the TestingBot `GET /v1/user` response. Note the API does NOT return
@@ -60,7 +60,7 @@ export interface UserInfo {
   seconds?: number;
   max_concurrent?: number;
   max_concurrent_mobile?: number;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface Screenshot {
@@ -73,7 +73,7 @@ export interface Screenshot {
     image_url: string;
     thumb_url: string;
   }>;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 // Shape of an entry returned by GET /v1/storage
@@ -100,7 +100,7 @@ export interface ToolCallExtra {
   // Present when the client supports the MCP Tasks extension. The tool
   // answers at once with a task the client polls, and `work` runs after the
   // call has returned; what `work` resolves to becomes the task's result.
-  asTask?: (work: (task: TaskWork) => Promise<any>) => Promise<any>;
+  asTask?: (work: (task: TaskWork) => Promise<unknown>) => Promise<unknown>;
 }
 
 export interface TaskWork {

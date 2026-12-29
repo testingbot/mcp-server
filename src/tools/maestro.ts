@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intArg } from "../lib/tool-schema.js";
 import { TestingBotConfig } from "../lib/types.js";
 import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
@@ -118,10 +119,7 @@ export default function addMaestroTools(
     "uploadMaestroFlows",
     "Upload Maestro flow YAML files for a project. Accepts a local directory (all .yaml/.yml files, preserving structure), a pre-built .zip, or inline flow content. Replaces any previously uploaded flows for the project.",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe(projectIdHelp),
+      projectId: intArg({ positive: true }).describe(projectIdHelp),
       flowsPath: z
         .string()
         .optional()
@@ -169,10 +167,7 @@ export default function addMaestroTools(
     "runMaestroTest",
     "Start a Maestro test run on a TestingBot device. Returns immediately with the run ID — it does NOT wait for completion. Poll with getMaestroRunStatus, then fetch getMaestroRunResults once completed.",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe(projectIdHelp),
+      projectId: intArg({ positive: true }).describe(projectIdHelp),
       platformName: z.enum(["Android", "iOS"]).describe("Mobile platform to run on"),
       deviceName: z
         .string()
@@ -201,9 +196,7 @@ export default function addMaestroTools(
         .optional()
         .describe("Only run flows with these Maestro tags"),
       excludeTags: z.array(z.string()).optional().describe("Skip flows with these Maestro tags"),
-      shardSplit: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().min(1).max(10))
+      shardSplit: intArg(1, 10)
         .optional()
         .describe("Split flows across this many parallel devices"),
       otherApps: z
@@ -291,15 +284,8 @@ export default function addMaestroTools(
     "getMaestroRunStatus",
     "Check whether a Maestro run has finished: returns each run's status (WAITING, READY = running, DONE, FAILED, CANCELLED), device and flow results so far. Read-only. Poll it every 10-15 seconds after runMaestroTest until the status is DONE, FAILED or CANCELLED, then call getMaestroRunResults. Omit `runId` to see all runs of the project's latest execution.",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Project ID"),
-      runId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .optional()
-        .describe("Specific run ID to inspect"),
+      projectId: intArg({ positive: true }).describe("Project ID"),
+      runId: intArg({ positive: true }).optional().describe("Specific run ID to inspect"),
     },
     async (args: { projectId: number; runId?: number }) => {
       try {
@@ -335,14 +321,8 @@ export default function addMaestroTools(
     "getMaestroRunResults",
     "Get the final results of a finished Maestro run: each flow's outcome (failures first, with error messages and video links) plus the JUnit XML report. Read-only. Call it once getMaestroRunStatus shows DONE or FAILED. Get `projectId` and `runId` from runMaestroTest or listMaestroRuns. For one flow's step-by-step details use getMaestroFlowDetails.",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Project ID"),
-      runId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Run ID"),
+      projectId: intArg({ positive: true }).describe("Project ID"),
+      runId: intArg({ positive: true }).describe("Run ID"),
     },
     async (args: { projectId: number; runId: number }) => {
       try {
@@ -403,15 +383,11 @@ export default function addMaestroTools(
     "listMaestroProjects",
     "List the account's Maestro projects, newest first, with the app details, flow names and run IDs of each. Read-only. Use it to reuse an existing `projectId` instead of uploading the app again, or to find runs to inspect. Paginate with `offset` / `count` (default 10, max 100).",
     {
-      offset: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0))
+      offset: intArg({ min: 0 })
         .optional()
         .default(0)
         .describe("Offset for pagination (default: 0)"),
-      count: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(1).max(100))
+      count: intArg(1, 100)
         .optional()
         .default(10)
         .describe("Number of projects to retrieve (default: 10, max: 100)"),
@@ -458,15 +434,11 @@ export default function addMaestroTools(
         .string()
         .optional()
         .describe("Look up runs with this exact run name instead of listing all runs"),
-      offset: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(0))
+      offset: intArg({ min: 0 })
         .optional()
         .default(0)
         .describe("Offset for pagination (default: 0; ignored with buildName)"),
-      count: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().min(1).max(100))
+      count: intArg(1, 100)
         .optional()
         .default(10)
         .describe("Number of runs to retrieve (default: 10, max: 100; ignored with buildName)"),
@@ -517,18 +489,9 @@ export default function addMaestroTools(
     "getMaestroFlowDetails",
     "Get the detailed result of a single Maestro flow: error messages, step-level JUnit report, and links to the video, screenshots, and device logs. Use this to diagnose why a flow failed before fixing it and calling retryMaestroRun.",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Project ID"),
-      runId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Run ID"),
-      flowId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Flow ID (from getMaestroRunStatus output)"),
+      projectId: intArg({ positive: true }).describe("Project ID"),
+      runId: intArg({ positive: true }).describe("Run ID"),
+      flowId: intArg({ positive: true }).describe("Flow ID (from getMaestroRunStatus output)"),
     },
     async (args: { projectId: number; runId: number; flowId: number }) => {
       try {
@@ -589,14 +552,8 @@ export default function addMaestroTools(
     "cancelMaestroRun",
     "Stop a Maestro run that is still waiting or running, releasing its devices. Flows that have not finished are not run, and the run ends as CANCELLED. Cannot be undone, but the run can be started again with retryMaestroRun. Get `projectId` and `runId` from runMaestroTest or listMaestroRuns. Returns a confirmation, or the API's error (e.g. for a run that already finished).",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Project ID"),
-      runId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Run ID to cancel"),
+      projectId: intArg({ positive: true }).describe("Project ID"),
+      runId: intArg({ positive: true }).describe("Run ID to cancel"),
     },
     async (args: { projectId: number; runId: number }) => {
       try {
@@ -612,17 +569,9 @@ export default function addMaestroTools(
     "retryMaestroRun",
     "Run a finished Maestro run again on the same app and flows, or only one failed flow when `flowId` is given (get it from getMaestroRunStatus). Use it after fixing a flaky failure or a backend issue; when the flows or app changed, upload them and call runMaestroTest instead. It uses device time again, and returns as soon as the retry is queued; poll getMaestroRunStatus for the result.",
     {
-      projectId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Project ID"),
-      runId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
-        .describe("Run ID to retry"),
-      flowId: z
-        .union([z.number(), z.string().transform(Number)])
-        .pipe(z.number().int().positive())
+      projectId: intArg({ positive: true }).describe("Project ID"),
+      runId: intArg({ positive: true }).describe("Run ID to retry"),
+      flowId: intArg({ positive: true })
         .optional()
         .describe("Retry only this flow (from getMaestroRunStatus output)"),
     },

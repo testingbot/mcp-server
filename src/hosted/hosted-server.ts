@@ -18,6 +18,7 @@ import addLogTools from "../tools/logs.js";
 import addMaestroTools from "../tools/maestro.js";
 import addAppAutomateTools from "../tools/app-automate.js";
 import { annotationsFor, HostedToolPolicy, securitySchemesFor } from "./tool-policy.js";
+import type { SessionToolDef as ToolDef } from "./session-extensions.js";
 import { addSessionTools, Principal, SessionRegistry, sessionRegistry } from "./session-tools.js";
 import { checkToolArgs } from "./tool-args.js";
 import { SERVER_ICONS, SERVER_WEBSITE } from "../lib/constants.js";
@@ -44,15 +45,6 @@ export const HOSTED_INSTRUCTIONS =
   "Local files cannot be uploaded here; use the local npx @testingbot/mcp-server for that.";
 
 export const TOOL_TIMEOUT_MS = 60_000;
-
-type ToolDef = {
-  name: string;
-  description: string;
-  schema: any;
-  // Zod shape of the structuredContent the tool returns, when it returns any.
-  outputSchema?: any;
-  handler: (args: any, extra?: ToolCallExtra) => Promise<any>;
-};
 
 const ADDERS = [
   addBrowserTools,
@@ -130,7 +122,22 @@ export function errorResult(text: string) {
   return { content: [{ type: "text", text }], isError: true };
 }
 
-export function listHostedTools(
+// Compiled tools/list payloads keyed by tool names + policy definitions.
+// Avoids re-running Zod -> JSON Schema conversion for ~45 tools on every HTTP request.
+const toolListCache = new Map<string, ReturnType<typeof computeHostedToolList>>();
+const MAX_TOOL_LIST_CACHE = 16;
+
+function toolListCacheKey(
+  tools: Record<string, ToolDef>,
+  policies: Record<string, HostedToolPolicy>
+): string {
+  return Object.keys(tools)
+    .sort()
+    .map((n) => `${n}:${JSON.stringify(policies[n])}:${hasPanel(n) ? 1 : 0}`)
+    .join("|");
+}
+
+function computeHostedToolList(
   tools: Record<string, ToolDef>,
   policies: Record<string, HostedToolPolicy>
 ) {
@@ -149,6 +156,26 @@ export function listHostedTools(
       },
     };
   });
+}
+
+export function listHostedTools(
+  tools: Record<string, ToolDef>,
+  policies: Record<string, HostedToolPolicy>
+) {
+  const key = toolListCacheKey(tools, policies);
+  const cached = toolListCache.get(key);
+  if (cached) return cached;
+  const computed = computeHostedToolList(tools, policies);
+  if (toolListCache.size >= MAX_TOOL_LIST_CACHE) {
+    const oldest = toolListCache.keys().next().value;
+    if (oldest !== undefined) toolListCache.delete(oldest);
+  }
+  toolListCache.set(key, computed);
+  return computed;
+}
+
+export function clearHostedToolListCache(): void {
+  toolListCache.clear();
 }
 
 // One MCP server per HTTP request (stateless mode). `onToolCall` lets the HTTP

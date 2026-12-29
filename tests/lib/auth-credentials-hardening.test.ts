@@ -99,7 +99,8 @@ describe("TestingBotMcpServer hardening", () => {
     const server = new TestingBotMcpServer({}, { "testingbot-key": "k", "testingbot-secret": "s" });
     for (const bad of ["nonexistent_tool", "toString", "constructor"]) {
       await expect(server.handleToolCall(bad, {})).rejects.toSatisfy(
-        (err: unknown) => err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+        (err: unknown) =>
+          err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
       );
     }
   });
@@ -128,8 +129,8 @@ describe("TunnelManager shutdown hardening", () => {
     await expect(tm.stop("t1")).resolves.toBe(true);
 
     await tm.stopAll();
-    await expect(
-      tm.start({ apiKey: "k", apiSecret: "s", tunnelIdentifier: "t2" })
-    ).rejects.toThrow(/shutting down/i);
+    await expect(tm.start({ apiKey: "k", apiSecret: "s", tunnelIdentifier: "t2" })).rejects.toThrow(
+      /shutting down/i
+    );
   });
 });

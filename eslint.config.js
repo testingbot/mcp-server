@@ -17,6 +17,24 @@ export default tseslint.config(
     },
   },
   {
+    files: [
+      "src/lib/types.ts",
+      "src/lib/tunnel-manager.ts",
+      "src/resources.ts",
+      "src/device/capabilities.ts",
+      "src/device/device.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "error",
+    },
+  },
+  {
+    files: ["tests/**/*.ts", "sandbox/**/*.ts", "evals/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
     ignores: ["dist/", "node_modules/", "coverage/"],
   }
 );
