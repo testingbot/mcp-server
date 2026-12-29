@@ -1,7 +1,7 @@
-// Minimal W3C WebDriver / Appium client for the hosted server.
+// Minimal W3C WebDriver / Appium client for the TestingBot hub.
 //
 // The hosted server is stateless per HTTP request, so it cannot keep a
-// webdriverio client per session. Each tool call sends the few HTTP requests
+// webdriverio client per session. Each call sends the few HTTP requests
 // it needs straight to the hub, authenticated with the caller's OAuth bearer
 // (the hub resolves it to the same user as their key and secret).
 

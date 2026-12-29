@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "async_hooks";
 import type { z } from "zod";
-import type { HubClient } from "./hub-client.js";
-import type { ElementTarget, Entry, Principal, SessionKind } from "./session-tools.js";
+import type { ElementTarget, HubClient, SessionKind } from "../device/index.js";
+import type { Entry, Principal } from "./session-tools.js";
 
 // Extension points of the interactive sessions (session-tools.ts). A feature
 // in its own file (more actions, page reading, hand-over to the user, ...)

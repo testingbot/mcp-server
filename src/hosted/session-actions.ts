@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fenceUntrusted } from "../lib/untrusted.js";
-import { HubClient, HubError, elementId, elementRef } from "./hub-client.js";
-import { wireLocator, type Entry } from "./session-tools.js";
+import { HubClient, HubError, elementId, elementRef, wireLocator } from "../device/index.js";
+import type { Entry } from "./session-tools.js";
 import {
   featureData,
   registerSessionFeature,

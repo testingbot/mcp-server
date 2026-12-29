@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { fenceUntrusted } from "../lib/untrusted.js";
-import { elementId, elementRef } from "./hub-client.js";
-import { nativeElements, type ElementTarget } from "./session-tools.js";
+import { elementId, elementRef, nativeElements, type ElementTarget } from "../device/index.js";
 import {
   registerSessionFeature,
   type SessionContext as ActionContext,

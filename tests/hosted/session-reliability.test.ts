@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { HubClient } from "../../src/hosted/hub-client.js";
+import { HubClient } from "../../src/device/hub-client.js";
 import { PANEL_HTML } from "../../src/hosted/live-view-panel.js";
 import { SNAPSHOT_MAX_CHARS } from "../../src/hosted/page-tools.js";
 import { normalizeKey } from "../../src/hosted/session-actions.js";
