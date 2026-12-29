@@ -1,6 +1,8 @@
 import logger from "./lib/logger.js";
 import { DEFAULT_ALLOWED_ORIGINS, createHostedApp } from "./hosted/http-app.js";
 import { sessionRegistry } from "./hosted/session-tools.js";
+import { RedisSessionStore } from "./hosted/session-store.js";
+import { RedisRateLimiter } from "./hosted/rate-limit.js";
 import { TokenExchanger } from "./hosted/token-exchange.js";
 import { UsageReporter, startUsageEvent } from "./hosted/usage-reporter.js";
 import { Introspector } from "./hosted/introspection.js";
@@ -87,9 +89,18 @@ export async function startHttp(argv: string[] = process.argv): Promise<void> {
     sessionRegistry().opts.onStart = (ev) => usage.record(startUsageEvent(ev));
   }
 
+  const store = sessionRegistry().opts.store;
+  const redisClient = store instanceof RedisSessionStore ? store.redis : undefined;
+
   const app = createHostedApp({
     tokenExchanger,
     usage,
+    ...(redisClient
+      ? {
+          rateLimiter: new RedisRateLimiter(redisClient, 120, 60_000, "tbmcp:rl:grant:"),
+          ipRateLimiter: new RedisRateLimiter(redisClient, 600, 60_000, "tbmcp:rl:ip:"),
+        }
+      : {}),
     resourceUrl,
     issuer: process.env.OAUTH_ISSUER ?? "https://testingbot.com",
     apiBase: process.env.TB_API_BASE ?? "https://api.testingbot.com",
