@@ -101,7 +101,12 @@ const needScreenshot = (what: string) =>
   new DeviceError("no-screenshot", `Take a screenshot first; ${what} are in its pixels.`, { what });
 
 // One finger (or the mouse) going through W3C pointer action steps.
-export async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
+export async function pointer(
+  hub: HubClient,
+  id: string,
+  kind: SessionKind,
+  steps: Record<string, unknown>[]
+) {
   await hub.request("POST", hub.s(id, "/actions"), {
     actions: [
       {
@@ -166,9 +171,9 @@ export async function findAll(
   id: string,
   on: { kind: SessionKind; platform: Platform },
   locator: { using: string; value: string }
-): Promise<any[]> {
+): Promise<unknown[]> {
   const find = async () =>
-    ((await hub.request("POST", hub.s(id, "/elements"), locator)) ?? []) as any[];
+    ((await hub.request("POST", hub.s(id, "/elements"), locator)) ?? []) as unknown[];
   const found = await find();
   if (found.length || on.kind !== "native" || on.platform !== "android") return found;
   await nativeSource(hub, id, on);
@@ -503,7 +508,7 @@ export class Device {
   }
 
   // Runs JavaScript in the page (or an Appium "mobile:" command in an app).
-  execute(script: string, args: unknown[] = []): Promise<any> {
+  execute(script: string, args: unknown[] = []): Promise<unknown> {
     return this.hub.request("POST", this.hub.s(this.sessionId, "/execute/sync"), { script, args });
   }
 

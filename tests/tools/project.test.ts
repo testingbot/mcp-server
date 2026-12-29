@@ -236,10 +236,7 @@ describe("Project Tools", () => {
     });
 
     it("returns a WebdriverIO config + install command", async () => {
-      writeFile(
-        "package.json",
-        JSON.stringify({ devDependencies: { webdriverio: "^8" } })
-      );
+      writeFile("package.json", JSON.stringify({ devDependencies: { webdriverio: "^8" } }));
       writeFile("package-lock.json", "{}");
 
       const tools = addProjectTools(serverMock, testingBotApiMock, configMock);

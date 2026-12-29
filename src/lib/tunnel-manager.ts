@@ -43,7 +43,9 @@ export function generateTunnelIdentifier(): string {
 async function loadLauncher(): Promise<TunnelLauncherLike> {
   // Loaded lazily: the launcher is CommonJS and registers process exit hooks, and
   // most sessions never start a tunnel.
-  const mod: any = await import("testingbot-tunnel-launcher");
+  const mod = (await import("testingbot-tunnel-launcher")) as {
+    default?: TunnelLauncherLike;
+  } & Partial<TunnelLauncherLike>;
   return (mod.default ?? mod) as TunnelLauncherLike;
 }
 

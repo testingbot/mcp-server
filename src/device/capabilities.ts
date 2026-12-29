@@ -22,7 +22,7 @@ export interface SessionLabels {
 }
 
 export interface SessionTarget {
-  caps: Record<string, any>;
+  caps: Record<string, unknown> & { "tb:options": Record<string, unknown> };
   kind: SessionKind;
   platform: Platform;
 }
@@ -65,7 +65,7 @@ export function buildCapabilities(args: TargetOptions, labels: SessionLabels): S
     throw new DeviceError("no-device-name", "Set `deviceName` for a mobile session.");
   if (args.realDevice !== false) tb.realDevice = true;
   const ios = platformLower === "ios";
-  const caps: Record<string, any> = {
+  const caps: Record<string, unknown> & { "tb:options": Record<string, unknown> } = {
     platformName: ios ? "iOS" : "Android",
     "appium:deviceName": args.deviceName,
     ...(args.platformVersion ? { "appium:platformVersion": String(args.platformVersion) } : {}),

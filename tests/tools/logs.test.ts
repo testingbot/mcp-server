@@ -5,14 +5,11 @@ const SELENIUM_LOG = [
   "INFO: Starting session",
   "INFO: Navigating to https://example.com",
   "ERROR: ElementNotFoundException at line 42",
-  "  at FindElement(By.id(\"login\")):84",
+  '  at FindElement(By.id("login")):84',
   "INFO: Cleanup",
 ].join("\n");
 
-const BROWSER_LOG = [
-  "[INFO] page loaded",
-  "[INFO] all OK",
-].join("\n");
+const BROWSER_LOG = ["[INFO] page loaded", "[INFO] all OK"].join("\n");
 
 describe("Log Tools — getFailureLogs", () => {
   let serverMock: any;
@@ -30,10 +27,11 @@ describe("Log Tools — getFailureLogs", () => {
     configMock = { "testingbot-key": "k", "testingbot-secret": "s" };
 
     fetchSpy = vi.fn(async (url: string) => {
-      const body =
-        url.includes("selenium") ? SELENIUM_LOG :
-        url.includes("browser") ? BROWSER_LOG :
-        "";
+      const body = url.includes("selenium")
+        ? SELENIUM_LOG
+        : url.includes("browser")
+          ? BROWSER_LOG
+          : "";
       return {
         ok: true,
         status: 200,
@@ -81,10 +79,7 @@ describe("Log Tools — getFailureLogs", () => {
     });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy).toHaveBeenCalledWith(
-      "https://logs.example.com/selenium",
-      expect.any(Object)
-    );
+    expect(fetchSpy).toHaveBeenCalledWith("https://logs.example.com/selenium", expect.any(Object));
     expect(result.content[0].text).toContain("### selenium");
     expect(result.content[0].text).not.toContain("### browser");
   });

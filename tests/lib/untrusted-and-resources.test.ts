@@ -38,6 +38,8 @@ describe("untrusted fencing & streaming tail", () => {
     );
     const api = {
       getTestDetails: async () => ({ logs: { selenium: "https://logs.test/s.log" } }),
+      getTestsForBuild: async () => [],
+      request: async () => ({ data: [] }),
     };
     const res = await readResource(api, "testingbot://tests/abc123/logs/selenium");
     expect(res.contents[0].text).toContain('<untrusted-content source="log"');
