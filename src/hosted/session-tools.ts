@@ -56,10 +56,17 @@ export interface ElementTarget {
   // so an id-less field is found again by order, not by coordinates.
   ordinal?: number;
   peers?: number;
+  // Native apps: what makes this the same element in the next listing, so it
+  // keeps its id. Unset when nothing does (see nativeIdentity).
+  identity?: string;
 }
 
 export const STALE_ELEMENT =
   "The screen changed since that element id was listed (it is gone or moved). Call getSessionElements again and use the new id.";
+
+// An element id that no longer stands for anything on screen. The tool wrapper
+// answers it with what is on screen now, which saves the model a call.
+class StaleElementError extends Error {}
 
 export interface Entry {
   handle: string;
@@ -74,6 +81,9 @@ export interface Entry {
   auth: HubAuth;
   pending?: Promise<void>;
   elements: Map<string, ElementTarget>;
+  // Last native element number given out. Never reused in a session, so an id
+  // from an old listing cannot come to mean another element.
+  lastRef?: number;
   // Pointer units per pixel of the last screenshot we returned.
   shotScale?: number;
   description: string;
@@ -214,6 +224,7 @@ export class SessionRegistry {
       lastUsed: e.lastUsed,
       elements: [...e.elements.entries()],
       shotScale: e.shotScale,
+      lastRef: e.lastRef,
       description: e.description,
       data: e.data,
     };
@@ -245,6 +256,7 @@ export class SessionRegistry {
       startedAt: stored.startedAt,
       lastUsed: Math.max(stored.lastUsed, local?.lastUsed ?? 0),
       shotScale: stored.shotScale,
+      lastRef: stored.lastRef,
       description: stored.description,
       data: stored.data ?? local?.data,
       elements: new Map(stored.elements as [string, ElementTarget][]),
@@ -596,10 +608,24 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
     secure: boolean;
     value?: string; // a text field's content (never for password fields)
     locator?: { using: string; value: string };
+    depth: number; // how many listed elements it is inside
+    path: string; // classes of everything it is inside
+    state: string[];
   }[] = [];
-  for (const m of xml.matchAll(/<([\w.]+)\s([^>]*?)\/?>/g)) {
-    const cls = m[1];
-    const a = parseAttrs(m[2]);
+  // Open tags around the current one, and whether each was listed.
+  const open: { tag: string; listed: boolean }[] = [];
+  for (const m of xml.matchAll(/<(\/?)([\w.$-]+)((?:\s+[\w:.-]+="[^"]*")*)\s*(\/?)>/g)) {
+    const cls = m[2];
+    if (m[1]) {
+      const at = open.map((o) => o.tag).lastIndexOf(cls);
+      if (at >= 0) open.length = at;
+      continue;
+    }
+    const depth = open.filter((o) => o.listed).length;
+    const path = open.map((o) => o.tag).join("/");
+    const self = { tag: cls, listed: false };
+    if (!m[4]) open.push(self);
+    const a = parseAttrs(m[3]);
     let x: number, y: number, w: number, h: number;
     let label: string;
     let tappable: boolean;
@@ -666,9 +692,39 @@ export function nativeElements(xml: string, platform: "android" | "ios") {
       input,
       secure,
       locator,
+      depth,
+      path,
+      state: nativeState(a, platform),
     });
+    self.listed = true;
   }
   return out;
+}
+
+function nativeState(a: Record<string, string>, platform: "android" | "ios"): string[] {
+  const state: string[] = [];
+  if (a.enabled === "false") state.push("disabled");
+  if (a.selected === "true") state.push("selected");
+  if (platform === "android") {
+    if (a.checkable === "true") state.push(a.checked === "true" ? "checked" : "not checked");
+    if (a.focused === "true") state.push("focused");
+    if (a.scrollable === "true") state.push("scrollable");
+  } else if (/(Switch|CheckBox|Toggle)$/.test(a.type ?? "")) {
+    state.push(a.value === "1" ? "on" : "off");
+  }
+  return state;
+}
+
+type NativeElement = ReturnType<typeof nativeElements>[number];
+
+// The same element in two listings: same class, name and place in the tree. An
+// element without a name of its own (an icon button, a text field whose label
+// is what was typed) has no identity: its twin on another screen would pass for
+// it, so it gets a new id each time.
+function nativeIdentity(el: NativeElement): string | undefined {
+  const name = el.locator ? `${el.locator.using}=${el.locator.value}` : "";
+  const label = el.input || el.secure || el.label.startsWith("#") ? "" : el.label;
+  return name || label ? [el.path, el.cls, name, label].join("\u0000") : undefined;
 }
 
 export function addSessionTools(
@@ -751,7 +807,7 @@ export function addSessionTools(
         .replace(/^@|^\[?ref=|\]$/g, "");
       const t = e.elements.get(key);
       if (!t) {
-        throw new Error(
+        throw new StaleElementError(
           `Unknown elementId ${args.elementId}. Ids are replaced by the next call of the tool that listed them (getSessionElements, findElements or getPageSnapshot); list them again.`
         );
       }
@@ -842,7 +898,7 @@ export function addSessionTools(
         const d = Math.hypot(x - (t.x ?? 0), y - (t.y ?? 0));
         if (!best || d < best.d) best = { x, y, d };
       }
-      if (!best) throw new Error(STALE_ELEMENT);
+      if (!best) throw new StaleElementError(STALE_ELEMENT);
       return { ...t, x: best.x, y: best.y };
     }
     const xml = String(await hub.request("GET", hub.s(id, "/source")));
@@ -859,8 +915,59 @@ export function addSessionTools(
               Math.abs(el.x + el.w / 2 - (t.x ?? 0)) <= 8 &&
               Math.abs(el.y + el.h / 2 - (t.y ?? 0)) <= 8
           );
-    if (!same) throw new Error(STALE_ELEMENT);
+    if (!same) throw new StaleElementError(STALE_ELEMENT);
     return { ...t, x: Math.round(same.x + same.w / 2), y: Math.round(same.y + same.h / 2) };
+  }
+
+  // Lists what is on a native screen, one line per element, indented under the
+  // listed element it is inside. An element that is still there keeps its id.
+  async function listNative(e: Entry, hub: HubClient, id: string): Promise<string[]> {
+    const xml = String(await hub.request("GET", hub.s(id, "/source")));
+    const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
+    const count = (keys: (string | undefined)[]) => {
+      const n = new Map<string, number>();
+      for (const k of keys) if (k !== undefined) n.set(k, (n.get(k) ?? 0) + 1);
+      return n;
+    };
+    const peerKey = (el: NativeElement) => (el.input ? el.cls : `${el.cls}\u0000${el.label}`);
+    const peerCount = count(els.map(peerKey));
+    // Only an element that is one of a kind, before and now, is surely the same
+    // one: of three "Delete" buttons nobody can tell which row went away.
+    const before = [...e.elements.entries()].filter(([k]) => k.startsWith("e"));
+    const countBefore = count(before.map(([, t]) => t.identity));
+    const countNow = count(els.map(nativeIdentity));
+    const known = new Map<string, string>();
+    for (const [k, t] of before)
+      if (t.identity !== undefined && countBefore.get(t.identity) === 1) known.set(t.identity, k);
+    for (const [k] of before) e.elements.delete(k);
+
+    const seen = new Map<string, number>();
+    return els.map((el) => {
+      const identity = nativeIdentity(el);
+      const kept =
+        identity !== undefined && countNow.get(identity) === 1 ? known.get(identity) : undefined;
+      const key = kept ?? `e${(e.lastRef = (e.lastRef ?? 0) + 1)}`;
+      const ordinal = seen.get(peerKey(el)) ?? 0;
+      seen.set(peerKey(el), ordinal + 1);
+      e.elements.set(key, {
+        x: Math.round(el.x + el.w / 2),
+        y: Math.round(el.y + el.h / 2),
+        label: el.label || el.cls,
+        locator: el.locator,
+        cls: el.cls,
+        input: el.input,
+        ordinal,
+        peers: peerCount.get(peerKey(el)),
+        identity,
+      });
+      const shown = el.secure ? "(password field)" : el.label || "(no label)";
+      const value =
+        el.input && !el.secure && el.value !== undefined && el.value !== el.label
+          ? ` value "${el.value}"`
+          : "";
+      const state = el.state.length ? ` (${el.state.join(", ")})` : "";
+      return `${"  ".repeat(Math.min(el.depth, 8))}${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${shown}${value}${state}`;
+    });
   }
 
   async function pointer(hub: HubClient, id: string, kind: SessionKind, steps: any[]) {
@@ -1279,7 +1386,7 @@ export function addSessionTools(
   tools.getSessionElements = {
     name: "getSessionElements",
     description:
-      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. Ids are only valid until the next getSessionElements call; using one after the screen changed is refused rather than tapping the wrong thing. On web pages getPageSnapshot gives a fuller outline.",
+      "List the visible elements on screen (web page links, buttons, inputs; native app buttons, text, fields) with an elementId each, for tap and typeText, plus state (disabled, checked, field values; passwords hidden). Set query to list only elements whose text contains it. In apps, elements inside another are indented under it, and a named element keeps its id in later lists while it is on screen; on web pages ids last until the next call. An id that is no longer on screen is refused rather than tapping the wrong thing, and in apps the error lists the current elements. On web pages getPageSnapshot gives a fuller outline.",
     schema: {
       sessionId: handleArg,
       query: z
@@ -1289,38 +1396,11 @@ export function addSessionTools(
     },
     handler: async (args: any) => {
       const { e, hub, id } = await ready(args.sessionId);
-      for (const k of [...e.elements.keys()]) if (k.startsWith("e")) e.elements.delete(k);
       const lines: string[] = [];
       if (e.kind === "native") {
-        const xml = String(await hub.request("GET", hub.s(id, "/source")));
-        const els = nativeElements(xml, e.platform as "android" | "ios").slice(0, MAX_ELEMENTS);
-        const peerKey = (el: (typeof els)[number]) =>
-          el.input ? el.cls : `${el.cls}\u0000${el.label}`;
-        const peerCount = new Map<string, number>();
-        for (const el of els) peerCount.set(peerKey(el), (peerCount.get(peerKey(el)) ?? 0) + 1);
-        const seen = new Map<string, number>();
-        els.forEach((el, i) => {
-          const key = `e${i + 1}`;
-          const ordinal = seen.get(peerKey(el)) ?? 0;
-          seen.set(peerKey(el), ordinal + 1);
-          e.elements.set(key, {
-            x: Math.round(el.x + el.w / 2),
-            y: Math.round(el.y + el.h / 2),
-            label: el.label || el.cls,
-            locator: el.locator,
-            cls: el.cls,
-            input: el.input,
-            ordinal,
-            peers: peerCount.get(peerKey(el)),
-          });
-          const shown = el.secure ? "(password field)" : el.label || "(no label)";
-          const value =
-            el.input && !el.secure && el.value !== undefined && el.value !== el.label
-              ? ` value "${el.value}"`
-              : "";
-          lines.push(`${key} ${el.cls}${el.tappable ? "" : " (text)"}: ${shown}${value}`);
-        });
+        lines.push(...(await listNative(e, hub, id)));
       } else {
+        for (const k of [...e.elements.keys()]) if (k.startsWith("e")) e.elements.delete(k);
         const page = await hub.request("POST", hub.s(id, "/execute/sync"), {
           script: PAGE_ELEMENTS_SCRIPT,
           args: [MAX_ELEMENTS],
@@ -1820,6 +1900,20 @@ export function addSessionTools(
     }
   }
 
+  // The elements on a native screen, for an answer to a stale id. Never throws:
+  // it only adds to an error that is reported either way.
+  async function screenNow(handle: unknown): Promise<string | undefined> {
+    const e = principal && registry.local(String(handle ?? ""), principal.sub);
+    if (!e || e.kind !== "native" || !e.hubSessionId) return undefined;
+    try {
+      const lines = await listNative(e, registry.client(principal.auth), e.hubSessionId);
+      if (!lines.length) return undefined;
+      return `Nothing was done. On screen now, with ids you can use:\n${fenceUntrusted(lines.join("\n"), "app")}`;
+    } catch {
+      return undefined;
+    }
+  }
+
   // Turn hub errors into tool errors the model can act on.
   for (const t of Object.values(tools)) {
     const inner = t.handler;
@@ -1844,6 +1938,11 @@ export function addSessionTools(
         await persist();
         return out;
       } catch (err) {
+        if (err instanceof StaleElementError) {
+          const now = await screenNow(args?.sessionId);
+          await persist();
+          return fail(now ? `${err.message}\n${now}` : err.message);
+        }
         if (!isEndedSession(err)) await persist();
         if (
           err instanceof HubError &&

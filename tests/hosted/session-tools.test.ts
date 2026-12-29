@@ -509,6 +509,30 @@ describe("nativeElements", () => {
   });
 });
 
+describe("nativeElements hierarchy and state", () => {
+  it("nests elements under the listed element they are inside", () => {
+    const xml = `<hierarchy><android.widget.FrameLayout bounds="[0,0][1080,2340]"><android.view.ViewGroup clickable="true" resource-id="com.x:id/row" bounds="[0,100][1080,200]"><android.widget.LinearLayout bounds="[0,100][500,200]"><android.widget.TextView text="a > b" bounds="[0,100][500,200]"/></android.widget.LinearLayout><android.widget.Button text="Delete" clickable="true" enabled="false" bounds="[900,100][1080,200]"/></android.view.ViewGroup><android.widget.CheckBox text="Agree" clickable="true" checkable="true" checked="true" bounds="[0,300][1080,400]"></android.widget.CheckBox><android.widget.TextView text="Footer" bounds="[0,500][1080,600]"/></android.widget.FrameLayout></hierarchy>`;
+    const els = nativeElements(xml, "android");
+    expect(els.map((e) => [e.label, e.depth, e.state])).toEqual([
+      ["#row", 0, []],
+      ["a > b", 1, []],
+      ["Delete", 1, ["disabled"]],
+      ["Agree", 0, ["checked"]],
+      ["Footer", 0, []],
+    ]);
+  });
+
+  it("reads iOS switches and nested class names", () => {
+    const xml = `<AppiumAUT><XCUIElementTypeCell type="XCUIElementTypeCell" visible="true" x="0" y="0" width="390" height="44"><XCUIElementTypeStaticText type="XCUIElementTypeStaticText" label="Wi-Fi" visible="true" x="0" y="0" width="90" height="44"/><XCUIElementTypeSwitch type="XCUIElementTypeSwitch" name="wifi" value="1" enabled="true" visible="true" x="300" y="0" width="50" height="44"/></XCUIElementTypeCell></AppiumAUT>`;
+    const els = nativeElements(xml, "ios");
+    expect(els.map((e) => [e.cls, e.depth, e.state])).toEqual([
+      ["Cell", 0, []],
+      ["StaticText", 1, []],
+      ["Switch", 1, ["on"]],
+    ]);
+  });
+});
+
 describe("dev-only hub credentials", () => {
   it("are refused unless the resource URL is on localhost", async () => {
     const { createHostedApp } = await import("../../src/hosted/http-app.js");

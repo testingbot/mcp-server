@@ -54,6 +54,17 @@ describe.skipIf(!redis)("shared session store (Redis)", () => {
     // The replica's hub calls carry the caller's token, not a stored one.
     expect(h.hub.calls.filter((c) => c.method === "POST").at(-1)!.auth).toBe(`Bearer ${tok}`);
 
+    // Ids mean the same in every process: a named element keeps its id, and a
+    // new id is one no process has given out before.
+    const idsOf = (l: string) => [...l.matchAll(/^\s*(e\d+) (.*)$/gm)].map((m) => [m[1], m[2]]);
+    const here = idsOf(els);
+    const there = idsOf(textOf(await b.call("getSessionElements", { sessionId: sid })));
+    const kept = there.filter(([id]) => here.some(([old]) => old === id));
+    expect(kept.length).toBeGreaterThan(0);
+    const highest = Math.max(...here.map(([id]) => Number(id.slice(1))));
+    for (const [id] of there)
+      if (!kept.some(([k]) => k === id)) expect(Number(id.slice(1))).toBeGreaterThan(highest);
+
     // Nothing in Redis holds a token.
     const keys = await peek.keys("tbmcp:*");
     for (const k of keys.filter((k) => k.startsWith("tbmcp:s:"))) {
