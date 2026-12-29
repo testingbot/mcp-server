@@ -32,7 +32,7 @@ describe("TestingBotMcpServer.preflight", () => {
   }
 
   it("passes preflight with a supported Node version and valid credentials", async () => {
-    setNodeVersion("20.10.0");
+    setNodeVersion("22.23.5");
     const server = new TestingBotMcpServer(testingBotApiMock, configMock);
     await expect(server.preflight()).resolves.toBeUndefined();
     expect(testingBotApiMock.getUserInfo).toHaveBeenCalledOnce();
@@ -41,20 +41,20 @@ describe("TestingBotMcpServer.preflight", () => {
   it("rejects unsupported Node versions before hitting the API", async () => {
     setNodeVersion("16.20.0");
     const server = new TestingBotMcpServer(testingBotApiMock, configMock);
-    await expect(server.preflight()).rejects.toThrow(/Node.js 20\+ is required/);
+    await expect(server.preflight()).rejects.toThrow(/Node.js 22\+ is required/);
     expect(testingBotApiMock.getUserInfo).not.toHaveBeenCalled();
   });
 
-  it("rejects Node 18, which @testingbot/automation-mcp no longer supports", async () => {
-    // The bundled automation tools hard-fail their own preflight below 20, so
-    // accepting 18 here would install cleanly and then die at startup.
-    setNodeVersion("18.20.0");
+  it("rejects Node 20, which @testingbot/automation-mcp no longer supports", async () => {
+    // The bundled automation tools hard-fail their own preflight below 22, so
+    // accepting 20 here would install cleanly and then die at startup.
+    setNodeVersion("20.20.2");
     const server = new TestingBotMcpServer(testingBotApiMock, configMock);
-    await expect(server.preflight()).rejects.toThrow(/Node.js 20\+ is required/);
+    await expect(server.preflight()).rejects.toThrow(/Node.js 22\+ is required/);
   });
 
   it("starts in degraded mode (no throw) when api_key is missing", async () => {
-    setNodeVersion("20.10.0");
+    setNodeVersion("22.23.5");
     const server = new TestingBotMcpServer(testingBotApiMock, {
       "testingbot-key": "",
       "testingbot-secret": "s",
@@ -65,7 +65,7 @@ describe("TestingBotMcpServer.preflight", () => {
   });
 
   it("starts in degraded mode (no throw) when api_secret is missing", async () => {
-    setNodeVersion("20.10.0");
+    setNodeVersion("22.23.5");
     const server = new TestingBotMcpServer(testingBotApiMock, {
       "testingbot-key": "k",
       "testingbot-secret": "",
@@ -75,7 +75,7 @@ describe("TestingBotMcpServer.preflight", () => {
   });
 
   it("registers the tb_login tool so degraded-mode users can authenticate", () => {
-    setNodeVersion("20.10.0");
+    setNodeVersion("22.23.5");
     const server = new TestingBotMcpServer(testingBotApiMock, {
       "testingbot-key": "",
       "testingbot-secret": "",
@@ -85,7 +85,7 @@ describe("TestingBotMcpServer.preflight", () => {
   });
 
   it("starts anyway when TestingBot rejects the credentials", async () => {
-    setNodeVersion("20.10.0");
+    setNodeVersion("22.23.5");
     testingBotApiMock.getUserInfo.mockRejectedValue(new Error("401 Unauthorized"));
     const server = new TestingBotMcpServer(testingBotApiMock, configMock);
     await expect(server.preflight()).resolves.toBeUndefined();
