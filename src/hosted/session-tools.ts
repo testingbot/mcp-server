@@ -40,6 +40,7 @@ import {
   type Principal,
 } from "./session-registry.js";
 import "./page-tools.js"; // registers getPageSnapshot and getPageText
+import "./desktop-tools.js"; // registers listSessionFiles, readSessionFile and runDesktopScript
 
 // Interactive WebDriver and Appium sessions for the hosted (HTTP) server.
 //

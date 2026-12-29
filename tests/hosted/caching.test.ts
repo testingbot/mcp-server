@@ -26,7 +26,7 @@ describe("hosted tools/list schema caching", () => {
     const toolsC = buildHostedTools({}, cfg, extPolicies);
     const listC = listHostedTools(toolsC, extPolicies);
     expect(listC).not.toBe(listA);
-    expect(listC.length).toBe(listA.length + 1);
+    expect(listC.length).toBe(listA.length + 2); // executeScript, runDesktopScript
   });
 });
 
