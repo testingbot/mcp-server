@@ -21,6 +21,8 @@ it("explains a start that times out in the hub's queue", async () => {
   });
   const t = textOf(r);
   expect(t).toMatch(/did not answer within/);
-  expect(t).toMatch(/every one was in use or still being reset/);
+  // Both causes: the hub does not say which one it was.
+  expect(t).toMatch(/account's sessions were all in use/);
+  expect(t).toMatch(/every matching device was in use or being reset/);
   expect(t).toMatch(/getDevices/);
 });
