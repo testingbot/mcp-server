@@ -237,7 +237,9 @@ describe("TokenExchanger & parseHttpPort", () => {
     expect(parseHttpPort(["node", "index.js"], "4000")).toBe(4000);
     expect(parseHttpPort(["node", "index.js", "--port", "8080"], "4000")).toBe(8080);
     expect(parseHttpPort(["node", "index.js", "--port=8081"], "4000")).toBe(8081);
-    expect(() => parseHttpPort(["node", "index.js", "--port"], undefined)).toThrow(/Invalid --port/);
+    expect(() => parseHttpPort(["node", "index.js", "--port"], undefined)).toThrow(
+      /Invalid --port/
+    );
     expect(() => parseHttpPort(["node", "index.js", "--port", "abc"], undefined)).toThrow(
       /Invalid port/
     );
