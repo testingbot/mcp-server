@@ -1,7 +1,4 @@
 import { z } from "zod";
-import path from "path";
-import fs from "fs";
-import { zipSync } from "fflate";
 import { TestingBotConfig } from "../lib/types.js";
 import { isHosted } from "../lib/mode-text.js";
 import { handleMCPError } from "../lib/utils.js";
@@ -13,120 +10,8 @@ import {
   MaestroRunOptions,
 } from "../lib/app-automate-client.js";
 import logger from "../lib/logger.js";
-
-const ALLOWED_APP_EXTENSIONS = new Set([".apk", ".aab", ".ipa", ".zip"]);
-
-function validateAppPath(input: string): string {
-  const resolved = path.resolve(input);
-  const ext = path.extname(resolved).toLowerCase();
-  if (!ALLOWED_APP_EXTENSIONS.has(ext)) {
-    throw new Error(
-      `Only ${[...ALLOWED_APP_EXTENSIONS].join(", ")} files may be uploaded (got "${ext || "no extension"}")`
-    );
-  }
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(resolved);
-  } catch {
-    throw new Error(`File not found or not readable: ${resolved}`);
-  }
-  if (!stat.isFile()) {
-    throw new Error(`Path is not a regular file: ${resolved}`);
-  }
-  return resolved;
-}
-
-// Never part of a flow workspace. Other folder names (build, dist, ...) can
-// hold flows, so they are read like any other folder.
-const IGNORED_FLOW_DIRS = new Set([".git", "node_modules"]);
-// Guards against a flowsPath that points at a whole repository or disk, set
-// far above any real flow workspace.
-const MAX_FLOW_DEPTH = 25;
-const MAX_FLOW_FILES = 2000;
-const MAX_FLOW_BYTES = 50 * 1024 * 1024;
-const MAX_ZIP_BYTES = 200 * 1024 * 1024;
-
-// Collect all .yaml/.yml files under a directory (recursively), preserving
-// relative paths so runFlow/runScript references between flows keep working.
-function collectYamlFiles(
-  dir: string,
-  baseDir: string,
-  out: Record<string, Uint8Array>,
-  state = { count: 0, bytes: 0 },
-  depth = 0
-) {
-  if (depth > MAX_FLOW_DEPTH) {
-    throw new Error(
-      `Folders under ${baseDir} are nested more than ${MAX_FLOW_DEPTH} levels deep. Point flowsPath at your Maestro flows directory.`
-    );
-  }
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (IGNORED_FLOW_DIRS.has(entry.name)) continue;
-      collectYamlFiles(full, baseDir, out, state, depth + 1);
-    } else if (entry.isFile() && /\.ya?ml$/i.test(entry.name)) {
-      state.count++;
-      if (state.count > MAX_FLOW_FILES) {
-        throw new Error(
-          `Too many YAML files in ${baseDir} (limit ${MAX_FLOW_FILES}). Point flowsPath at your Maestro flows directory, not the entire repository.`
-        );
-      }
-      const stat = fs.statSync(full);
-      state.bytes += stat.size;
-      if (state.bytes > MAX_FLOW_BYTES) {
-        throw new Error(
-          `Total YAML flow size in ${baseDir} exceeds ${MAX_FLOW_BYTES / (1024 * 1024)} MB limit.`
-        );
-      }
-      out[path.relative(baseDir, full).split(path.sep).join("/")] = fs.readFileSync(full);
-    }
-  }
-}
-
-function buildFlowsZip(args: {
-  flowsPath?: string;
-  flows?: Array<{ fileName: string; content: string }>;
-}): Buffer {
-  if (args.flows && args.flows.length > 0) {
-    const files: Record<string, Uint8Array> = {};
-    for (const flow of args.flows) {
-      const name = flow.fileName.replace(/\\/g, "/").replace(/^\/+/, "");
-      if (name.includes("..") || !/\.ya?ml$/i.test(name)) {
-        throw new Error(
-          `Invalid flow file name "${flow.fileName}" — must be a relative .yaml/.yml path`
-        );
-      }
-      files[name] = new TextEncoder().encode(flow.content);
-    }
-    return Buffer.from(zipSync(files));
-  }
-
-  if (!args.flowsPath) {
-    throw new Error("Provide either flowsPath (a directory or .zip) or inline flows");
-  }
-  const resolved = path.resolve(args.flowsPath);
-  const stat = fs.statSync(resolved);
-  if (stat.isFile()) {
-    if (path.extname(resolved).toLowerCase() !== ".zip") {
-      throw new Error("flowsPath must be a directory of YAML flows or a .zip file");
-    }
-    if (stat.size > MAX_ZIP_BYTES) {
-      throw new Error(`Flow archive exceeds ${MAX_ZIP_BYTES / (1024 * 1024)} MB limit`);
-    }
-    return fs.readFileSync(resolved);
-  }
-  if (!stat.isDirectory()) {
-    throw new Error("flowsPath must be a directory of YAML flows or a .zip file");
-  }
-  const files: Record<string, Uint8Array> = {};
-  collectYamlFiles(resolved, resolved, files);
-  if (Object.keys(files).length === 0) {
-    throw new Error(`No .yaml/.yml flow files found in ${resolved}`);
-  }
-  return Buffer.from(zipSync(files));
-}
+import { HOSTED_UPLOAD_STEP, MAESTRO_CHEAT_SHEET, UPLOAD_STEP } from "./maestro-cheat-sheet.js";
+import { buildFlowsZip, validateAppPath } from "./maestro-zip.js";
 
 function formatRun(run: MaestroRunInfo): string {
   let out = `### Run ${run.id} — ${run.status}\n`;
@@ -158,70 +43,6 @@ function formatRun(run: MaestroRunInfo): string {
   }
   return out;
 }
-
-// Static syntax reference served by the maestroCheatSheet tool. Kept in-code
-// (not fetched) so it works offline and costs one cheap call for agents
-// writing flow YAML.
-const UPLOAD_STEP = "1. `uploadMaestroApp` (.apk/.aab/.ipa) → projectId";
-const HOSTED_UPLOAD_STEP =
-  "1. `listMaestroProjects` → projectId (the app itself is uploaded in the TestingBot dashboard or with the local npx @testingbot/mcp-server)";
-const MAESTRO_CHEAT_SHEET = `## Maestro Flow Cheat Sheet
-
-A flow file is YAML: a header, \`---\`, then a list of commands.
-
-\`\`\`yaml
-appId: com.example.app        # required: bundle id / package name
-name: Checkout happy path     # optional
-tags: [smoke, checkout]       # optional, filter with includeTags/excludeTags
-env:
-  USERNAME: default-value     # overridable per run via runMaestroTest env
----
-- launchApp
-- tapOn: "Log in"             # matches visible text (regex supported)
-- tapOn:
-    id: "login_button"        # matches accessibility/resource id
-- inputText: \${USERNAME}
-- pressKey: Enter
-- assertVisible: "Welcome"
-- assertNotVisible: "Error"
-- takeScreenshot: after-login # named screenshot
-\`\`\`
-
-### Common commands
-- \`launchApp\` / \`launchApp: { clearState: true }\` / \`stopApp\` / \`killApp\`
-- \`tapOn\`, \`doubleTapOn\`, \`longPressOn\` — by text, \`id\`, \`point: 50%,50%\`, or \`index\`
-- \`inputText: "..."\`, \`inputRandomEmail\`, \`inputRandomPersonName\`, \`eraseText\`
-- \`copyTextFrom: { id: "..." }\` then \`pasteText\`
-- \`scroll\`, \`scrollUntilVisible: { element: { text: "..." }, direction: DOWN }\`
-- \`swipe: { direction: LEFT }\` or with \`start\`/\`end\` points
-- \`back\` (Android), \`hideKeyboard\`, \`pressKey: Home|Enter|Back\`
-- \`openLink: https://example.com\` (deep links supported; not supported on real iPhones/iPads yet)
-- \`waitForAnimationToEnd\`, \`extendedWaitUntil: { visible: { text: "..." }, timeout: 10000 }\`
-- \`assertVisible\` / \`assertNotVisible\` / \`assertTrue: \${output.x == 'y'}\`
-- \`runFlow: subflow.yaml\` (compose flows), \`runFlow: { when: { visible: "..." }, file: ... }\` (conditional)
-- \`runScript: script.js\` (JavaScript, results in \`output\`), \`evalScript: \${...}\`
-- \`repeat: { times: 3, commands: [...] }\`
-- \`setLocation: { latitude: 50.8, longitude: 4.4 }\`, \`travel\` (GPS route) — on a real iPhone/iPad this needs iOS 16.4 or later
-- \`addMedia: ["./receipt.png"]\` (push files to the device gallery)
-
-### Selectors
-\`\`\`yaml
-- tapOn:
-    text: "Buy"          # visible text or content-desc (regex ok: "Buy|Purchase")
-    id: "buy_btn"        # resource-id (Android) / accessibility id (iOS)
-    index: 0             # when multiple matches
-    enabled: true
-    optional: true       # don't fail the flow if not found
-    retryTapIfNoChange: false
-\`\`\`
-
-### Running on TestingBot
-${UPLOAD_STEP}
-2. \`uploadMaestroFlows\` (directory, zip, or inline YAML — subflows keep relative paths)
-3. \`runMaestroTest\` — pick device (wildcards like "Pixel [8-9]"), \`realDevice: true\` for physical devices, \`env\` to override flow env vars, \`shardSplit\` for parallelism
-4. \`getMaestroRunStatus\` → \`getMaestroFlowDetails\` (errors, screenshots, video) → fix → \`retryMaestroRun\`
-
-Full command reference: https://docs.maestro.dev/api-reference/commands`;
 
 export default function addMaestroTools(
   server: any,
