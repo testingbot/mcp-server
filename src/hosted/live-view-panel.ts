@@ -150,6 +150,16 @@ export const PANEL_HTML = `<!doctype html>
     catch { return ""; }
   };
   let nextId = 1, pending = new Map(), data = null, sessionId = null, expiryTimer = null, shown = "";
+  // false when the host reports which sites the view may frame and
+  // testingbot.com is not one of them (Claude blocks embedded sites for most
+  // connectors). An empty frame would show nothing, so say so instead.
+  let canFrame = true;
+  const FRAME_ORIGIN = "https://testingbot.com";
+  function framingFrom(caps) {
+    const fd = caps && caps.sandbox && caps.sandbox.csp && caps.sandbox.csp.frameDomains;
+    if (!Array.isArray(fd)) return true;
+    return fd.some((e) => typeof e === "string" && (e === FRAME_ORIGIN || e === FRAME_ORIGIN + ":443"));
+  }
 
   function rpc(method, params) {
     const id = nextId++;
@@ -188,6 +198,12 @@ export const PANEL_HTML = `<!doctype html>
     if (!safeStream || d.viewable === false) {
       note("<strong>" + esc(d.message || "This session can't be shown here.") + "</strong>" +
         (safeDash ? "<br><br>It is visible in your TestingBot dashboard." : ""));
+      return;
+    }
+    if (!canFrame) {
+      $("tag").hidden = true;
+      note("<strong>This chat can't show the live picture of the session.</strong>" +
+        (safeDash ? "<br><br>Open it in your TestingBot dashboard to " + (control ? "use the session yourself." : "watch it.") : ""));
       return;
     }
     const exp = Date.parse(d.expiresAt || "");
@@ -296,6 +312,8 @@ export const PANEL_HTML = `<!doctype html>
     appCapabilities: {},
   }).then((r) => {
     theme(r && r.hostContext);
+    canFrame = framingFrom(r && r.hostCapabilities);
+    if (!canFrame && data) render(data);
     notify("ui/notifications/initialized", {});
     size();
   }).catch(() => {});

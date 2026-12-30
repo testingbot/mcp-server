@@ -286,4 +286,12 @@ describe("the panel HTML", () => {
       expect(PANEL_HTML).toContain(m);
     expect(PANEL_HTML).toContain(JSON.stringify(PANEL_META_KEY));
   });
+
+  it("says the picture can't be shown when the host does not let it frame testingbot.com", () => {
+    // Claude reports the sites a view may frame in hostCapabilities.sandbox.csp.frameDomains
+    // and blocks the rest without a message (Community listings, most custom connectors).
+    expect(PANEL_HTML).toContain("hostCapabilities");
+    expect(PANEL_HTML).toContain("frameDomains");
+    expect(PANEL_HTML).toContain("This chat can't show the live picture of the session.");
+  });
 });

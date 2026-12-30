@@ -2,7 +2,7 @@
 
 This is the material for listing the hosted server (`https://mcp.testingbot.com/mcp`) in the ChatGPT plugin directory and Claude's connector directory. Jira: TB-1489 (this pack), TB-1491 (ChatGPT submission), TB-1492 (Claude submission), all under epic TB-1487.
 
-The ChatGPT requirements were checked on **2026-12-24** and the Claude ones on **2026-12-17**, against the official docs listed under [Sources](#sources). They change; re-read them before submitting and update this file.
+The ChatGPT requirements were checked on **2026-12-24** and the Claude ones on **2026-12-30**, against the official docs listed under [Sources](#sources). They change; re-read them before submitting and update this file.
 
 Rules for everything below:
 - Every capability claim must be true and checkable in this repo or on testingbot.com.
@@ -12,7 +12,7 @@ Rules for everything below:
 
 ## Status
 
-As of 2026-12-30: draft uploaded to OpenAI, not submitted.
+As of 2026-12-30: submitted to OpenAI for review. Claude: ready to submit, see [Submitting to Claude](#submitting-to-claude).
 
 | Item | State |
 |---|---|
@@ -74,6 +74,16 @@ The copy that ships is in `plugins/chatgpt/plugin.json`; change it there and her
 - **Prerequisites:** a TestingBot account (a free trial works). Sessions use the account's minutes.
 - **Reads/writes:** both. It reads test results; it starts and controls sessions and runs, and updates a test's name and pass/fail status. It cannot delete anything.
 - **Whose API:** TestingBot's own (first party), at testingbot.com and api.testingbot.com.
+- **Name:** `TestingBot`. **Slug:** `testingbot` (permanent once published).
+- **Categories** (1 to 5; pick the closest names the portal offers): Developer tools, Productivity.
+- **Icon:** `plugins/chatgpt/assets/icon.png` (512×512 PNG). Claude's docs give no size; use this one.
+- **Carousel screenshots** (MCP App, required): 3 to 5 PNGs, at least 1000 px wide, cropped to the panel without the prompt, each with its prompt as separate text. No video or GIF. Take them in claude.ai after adding the custom connector (step 1 below):
+  1. `Open https://testingbot.com in Chrome on Windows 11 and show me the live view` (desktop browser)
+  2. `Open https://example.com in Safari on a real iPhone and show me the live view` (real device)
+  3. `Open https://example.com in Chrome on an Android emulator and show me the live view`
+  4. `Hand the session to me so I can sign in` (the "You have control" panel)
+
+  If the claude.ai account can't show embedded sites (most can't, see below), the panel shows the dashboard message instead of the picture. Then take the screenshots in ChatGPT's panel, which is the same view, and crop them the same way.
 
 ## Review cases
 
@@ -128,6 +138,44 @@ It exists since 2026-12-18: PRO plan, no 2FA, left out of the inactive-user clea
 4. **`auth.type`: `oauth`, not `mixed`** (recommended 2026-12-24). `mixed` describes the server better, since the catalog tools work without a token. But in that mode ChatGPT shows its sign-in prompt only when a tool result carries `_meta["mcp/www_authenticate"]`, and our server answers with an HTTP 401, which Claude needs. With `oauth`, ChatGPT signs in when connecting, as it did in the 2026-12-17 run. OpenAI lets a published plugin change this later with a staged update.
 5. **No skills in the first package.** The ones in `plugins/testingbot/skills` are for coding agents with a local server. OpenAI allows adding skills later, but not adding a server later.
 
+## Submitting to Claude
+
+Portal: https://claude.ai/directory/manage, any paid Claude plan. Escalations: mcp-review@anthropic.com.
+
+1. **Test as a custom connector first** (the portal asks you to confirm it): in claude.ai add `https://mcp.testingbot.com/mcp` as a custom connector, sign in, and run review case 1 and one live view. Record the result in `tests/clients/README.md`.
+2. **Submit new → MCP connector**, then the ten steps:
+   1. *Connection:* `https://mcp.testingbot.com/mcp`, one URL for everyone.
+   2. *Tools:* synced from the server. Nothing should be flagged: every tool has a title and explicit hints.
+   3. *Listing:* the Claude copy above, docs https://testingbot.com/support/ai/mcp/remote, privacy https://testingbot.com/privacy, support https://testingbot.com/contact/new, the icon, slug `testingbot`, the carousel screenshots.
+   4. *Use cases:* the four above; prerequisites: a TestingBot account; reads and writes.
+   5. *Company:* TestingBot, https://testingbot.com, Jochen as contact.
+   6. *Authentication:* OAuth. Requirement: **Required when the server asks**. `initialize` and `tools/list` answer without a token, and calls that need the account get a 401 with `WWW-Authenticate`. Leave the client ID and secret empty: Claude registers itself through CIMD (or DCR).
+   7. *Data handling:* our own API (first party); no health data; no sponsored content.
+   8. *Test & launch:* confirm. No credentials here. If Anthropic picks the listing for Verified review, a reviewer asks for test access by email; send the reviewer account then.
+   9. *Compliance:* the seven acknowledgements.
+   10. *Review and submit.*
+3. **Allowed link URIs:** `https://testingbot.com` (the panel's "Open in dashboard" button uses `ui/open-link`).
+4. After the automated scan approves it as a **Community** connector, press **Publish**.
+
+### Embedded sites (the live picture) need a Verified listing
+
+Claude loads an MCP App's embedded website only for a **Verified** directory listing that allows the origin (A7). For a **Community** listing it blocks the origin without a message. For custom connectors it works only in a limited set of organizations, after the user allows the origin in the conversation, and a custom connector whose URL matches a listing is treated as that listing.
+
+So after a Community listing, the panel in claude.ai can't show the picture. Since #(this PR) the panel reads `hostCapabilities.sandbox.csp.frameDomains` and, when testingbot.com is not allowed, says the picture can't be shown here and offers **Open in dashboard**, instead of an empty frame. Everything else (sessions, screenshots, snapshots, hand-off steps) works under either label.
+
+To get the picture back: Verified review is Anthropic's choice ("listings flagged as highly useful"); there is no form to request it. When it happens, ask the reviewer to allow `https://testingbot.com` for the listing.
+
+`/tests/<id>/live` sends no `X-Frame-Options` or `frame-ancestors`, so Claude's sandbox host can frame it; nothing to change on testingbot.com.
+
+## The Claude plugin (optional, second submission)
+
+`plugins/testingbot` (skills plus the local server) can be listed as a **Plugin bundle** in the same portal: repository `testingbot/mcp-server`, plugin path `plugins/testingbot`, tracked branch `main`. It needs the submitter's GitHub account connected on claude.ai with push access to the repo.
+
+- `claude plugin validate ./plugins/testingbot` passes with nothing to report (2026-12-30). The repository archive is 0.7 MiB.
+- Expect a **Policy hold**: the server runs as `npx -y @testingbot/mcp-server@<version>`, and Anthropic holds every pinned npx package for a reviewer.
+- It stays on the local server: the seven skills use `tb_login`, the `tb_*` browser tools and `startTunnel`, which the hosted server doesn't have.
+- Every merge to `main` that changes the plugin is a new version the directory scans; the version in its `plugin.json` must go up with every release (`npm version` does this).
+
 ## Submitting to ChatGPT
 
 1. Release and deploy mcp-server#75 to web01.
@@ -146,7 +194,7 @@ After publishing, OpenAI scans the server daily. Tool changes that pass the auto
 
 ## Sources
 
-OpenAI checked 2026-12-24, Anthropic 2026-12-17.
+OpenAI checked 2026-12-24, Anthropic 2026-12-30.
 
 OpenAI:
 - S1: https://developers.openai.com/plugins/deploy/submission
@@ -162,6 +210,8 @@ Anthropic:
 - A4: https://claude.com/docs/directory/publish
 - A5: https://claude.com/docs/connectors/building/testing
 - A6: Directory Policy, https://support.claude.com/en/articles/13145358 (updated 2026-10-27)
+- A7: https://claude.com/docs/connectors/building/mcp-apps/embedded-sites
+- A8: https://claude.com/docs/plugins/submit and https://claude.com/docs/plugins/pre-submission-checklist
 
 Not found in official docs:
 - Claude's icon size and format;
@@ -173,8 +223,8 @@ What each directory requires:
 |---|---|---|
 | Where to submit | platform.openai.com/plugins: upload a ZIP with `plugin.json` and `mcp.json` | claude.ai/directory/manage → Submit new → MCP connector |
 | Who can submit | An org owner, or a member with Apps Management Write | Requires a paid plan |
-| Before listing | A verified developer identity, domain verification, then review | An automated scan, then a Community listing; Anthropic may escalate it to Verified review |
+| Before listing | A verified developer identity, domain verification, then review | An automated scan, then a Community listing you publish yourself; Anthropic may escalate it to Verified review |
 | Name and descriptions | Name 30 characters; short description 30; long description 4000 | Name 100 characters; one-liner 200; description 2000 |
 | Categories and keywords | 1 category; up to 25 keywords | 1–5 categories |
 | Prompts and review cases | Up to 3 starter prompts (128 characters each); 5 positive and 3 negative review cases | — |
-| Media | A demo video URL; logo square, at least 48 px | — |
+| Media | A demo video URL; logo square, at least 48 px | Icon; for an MCP App 3–5 PNG screenshots, at least 1000 px wide, no video |
