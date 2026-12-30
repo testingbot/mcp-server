@@ -6,7 +6,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@testingbot/mcp-server@1.6.0"
+        "@testingbot/mcp-server@1.6.1"
       ]
     }
   }
