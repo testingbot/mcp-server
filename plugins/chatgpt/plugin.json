@@ -59,13 +59,13 @@
               "description": "Use a dropdown in a desktop browser",
               "prompt": "Open https://the-internet.herokuapp.com/dropdown in Chrome on Windows 11, select \"Option 2\", confirm it is selected, then stop.",
               "tools_triggered": "startSession, getPageSnapshot, selectOption, stopSession",
-              "expected_behavior": "Starts Chrome on Windows 11, selects Option 2, says that Option 2 is selected and links the TestingBot test page. ChatGPT may ask to confirm before it stops the session."
+              "expected_behavior": "Starts Chrome on Windows 11, selects Option 2, says that Option 2 is selected and links the TestingBot test page. ChatGPT may first ask to confirm, because a session uses account minutes; answer yes."
             },
             {
               "description": "Check that a page works and record the result",
               "prompt": "Open https://the-internet.herokuapp.com/add_remove_elements/ in Chrome on Windows 11, click \"Add Element\" twice, check that two Delete buttons appear, then stop and record whether it passed.",
               "tools_triggered": "startSession, getPageSnapshot, tap, stopSession",
-              "expected_behavior": "Reports that two Delete buttons appeared. The test shows as passed on TestingBot, with a one-line reason."
+              "expected_behavior": "ChatGPT may first ask to confirm, because a session uses account minutes; answer yes. Reports that two Delete buttons appeared. The test shows as passed on TestingBot, with a one-line reason."
             },
             {
               "description": "List recent tests",
@@ -77,7 +77,7 @@
               "description": "Open a page on a real iPhone",
               "prompt": "Open https://example.com on a real iPhone in Safari and take a screenshot.",
               "tools_triggered": "getDevices, startSession, getSessionStatus, getSessionScreenshot, stopSession",
-              "expected_behavior": "Picks an available iPhone, waits while it starts (one to three minutes), returns a screenshot of the example.com page, then ends the session."
+              "expected_behavior": "Picks an available iPhone and may ask to confirm, because a session uses account minutes; answer yes. Waits while it starts (up to three minutes), takes a screenshot, says that example.com is open in Safari, then ends the session."
             },
             {
               "description": "Explain a failed test",

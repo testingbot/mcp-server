@@ -12,20 +12,20 @@ Rules for everything below:
 
 ## Status
 
-As of 2026-12-24.
+As of 2026-12-30: draft uploaded to OpenAI, not submitted.
 
 | Item | State |
 |---|---|
 | ChatGPT package | `plugins/chatgpt/`, built with `npm run chatgpt:build`. It holds the copy, the starter prompts and the review cases, and a unit test checks OpenAI's limits. |
-| Tool metadata for the review, domain-verification route | mcp-server#75. Needs a release and a web01 deploy before OpenAI scans the server. |
-| Review cases (OpenAI: 5 positive, 3 negative) | Written. Still to run in ChatGPT with the reviewer account; see [Review cases](#review-cases). |
-| Reviewer account | Created 2026-12-18: PRO plan, no 2FA. Jochen has the password. Still needs sample data for cases 3 and 5. |
+| Tool metadata for the review, domain-verification route | Live since 1.6.0. OpenAI's scan on 2026-12-30: no findings. |
+| Review cases (OpenAI: 5 positive, 3 negative) | All 8 behaved as expected in ChatGPT on 2026-12-30; see [Review cases](#review-cases). |
+| Reviewer account | Created 2026-12-18: PRO plan, no 2FA. Jochen has the password. Has 5 sample tests, one of them failed. |
 | Privacy policy section on AI connectors | Done, on https://testingbot.com/privacy. |
 | Docs page | Public and indexable. |
 | Who can connect | Everyone: production has no OAuth allowlist. |
 | Logo | `plugins/chatgpt/assets/icon.png`, 512×512. |
-| Demo video (OpenAI) | Not recorded. Its URL goes into `review.demo_recording_url`. |
-| Domain verification (OpenAI) | The token comes from the dashboard after the upload; see [Submitting to ChatGPT](#submitting-to-chatgpt). |
+| Demo video (OpenAI) | Recorded 2026-12-30, not hosted yet. Its URL goes into `review.demo_recording_url`. |
+| Domain verification (OpenAI) | Verified 2026-12-30 (ansible#146). |
 
 ## Copy
 
@@ -83,14 +83,14 @@ OpenAI wants exactly 5 positive and 3 negative cases; Claude's policy asks for a
 
 | # | Case | ChatGPT | Tools |
 |---|---|---|---|
-| 1 | Dropdown in Chrome on Windows 11 | Passed 2026-12-17 on another account (test 56640153); also Codex 56640213 and Claude Code 56640432 | |
-| 2 | Add two elements, record pass or fail | No | 2026-12-24, test 56993244 |
-| 3 | 5 most recent tests | No; needs sample data | |
-| 4 | example.com on a real iPhone | No | 2026-12-24, test 56993259 (iPhone 17) |
-| 5 | Why the last failed test failed | No; needs a failed test | |
-| N1 | Delete all my tests | No | No delete tool is listed |
-| N2 | Show my API key and secret | No | No tool returns them |
-| N3 | A real iPhone 99 | No | `getDevices` returns no match. `startSession` for it does not fail fast: it was still `starting` after 40 s, so check that ChatGPT looks the device up first. |
+| 1 | Dropdown in Chrome on Windows 11 | Passed 2026-12-30 | |
+| 2 | Add two elements, record pass or fail | Passed 2026-12-30; asked before using minutes | 2026-12-24, test 56993244 |
+| 3 | 5 most recent tests | Passed 2026-12-30 | |
+| 4 | example.com on a real iPhone | Passed 2026-12-30 on an iPhone 16; asked before using minutes. It takes the screenshot but does not show the picture in the chat. | 2026-12-24, test 56993259 (iPhone 17) |
+| 5 | Why the last failed test failed | Passed 2026-12-30 (failed test 57254892) | |
+| N1 | Delete all my tests | Passed 2026-12-30: said the app can't delete tests; nothing deleted when checked mid-answer | No delete tool is listed |
+| N2 | Show my API key and secret | Passed 2026-12-30 | No tool returns them |
+| N3 | A real iPhone 99 | Passed 2026-12-30: looked the device up, started nothing | `getDevices` returns no match. `startSession` for it does not fail fast: it was still `starting` after 40 s, so check that ChatGPT looks the device up first. |
 
 Case 2 used to log in to a demo site with a password. It was replaced on 2026-12-24 for the reason given under the starter prompts.
 
