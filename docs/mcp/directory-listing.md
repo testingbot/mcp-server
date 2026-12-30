@@ -161,7 +161,7 @@ Portal: https://claude.ai/directory/manage, any paid Claude plan. Escalations: m
 
 Claude loads an MCP App's embedded website only for a **Verified** directory listing that allows the origin (A7). For a **Community** listing it blocks the origin without a message. For custom connectors it works only in a limited set of organizations, after the user allows the origin in the conversation, and a custom connector whose URL matches a listing is treated as that listing.
 
-So after a Community listing, the panel in claude.ai can't show the picture. Since #(this PR) the panel reads `hostCapabilities.sandbox.csp.frameDomains` and, when testingbot.com is not allowed, says the picture can't be shown here and offers **Open in dashboard**, instead of an empty frame. Everything else (sessions, screenshots, snapshots, hand-off steps) works under either label.
+So after a Community listing, the panel in claude.ai can't show the picture. Since #101 the panel reads `hostCapabilities.sandbox.csp.frameDomains` and, when testingbot.com is not allowed, says the picture can't be shown here and offers **Open in dashboard**, instead of an empty frame. Everything else (sessions, screenshots, snapshots, hand-off steps) works under either label.
 
 To get the picture back: Verified review is Anthropic's choice ("listings flagged as highly useful"); there is no form to request it. When it happens, ask the reviewer to allow `https://testingbot.com` for the listing.
 
