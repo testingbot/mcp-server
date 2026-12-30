@@ -24,7 +24,7 @@ As of 2026-12-30: draft uploaded to OpenAI, not submitted.
 | Docs page | Public and indexable. |
 | Who can connect | Everyone: production has no OAuth allowlist. |
 | Logo | `plugins/chatgpt/assets/icon.png`, 512×512. |
-| Demo video (OpenAI) | Recorded 2026-12-30, not hosted yet. Its URL goes into `review.demo_recording_url`. |
+| Demo video (OpenAI) | Recorded 2026-12-30, a file on the v1.6.0 GitHub release. Its URL is in `review.demo_recording_url`. |
 | Domain verification (OpenAI) | Verified 2026-12-30 (ansible#146). |
 
 ## Copy
