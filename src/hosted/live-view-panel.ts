@@ -223,6 +223,16 @@ export const PANEL_HTML = `<!doctype html>
     size();
   }
 
+  function ended() {
+    clearTimeout(expiryTimer);
+    $("tag").hidden = true;
+    $("refresh").hidden = true;
+    const safeDash = safeUrl(data && data.dashboardUrl);
+    note("<strong>This session has ended.</strong>" +
+      (safeDash ? "<br><br>Its video and logs are in your TestingBot dashboard." : ""));
+    $("foot").textContent = "The session is over.";
+  }
+
   function expired() {
     note("<strong>The link for this live view has expired.</strong><br><br>Refresh to get a new one while the session is running.");
   }
@@ -277,6 +287,14 @@ export const PANEL_HTML = `<!doctype html>
   }
 
   window.addEventListener("message", (ev) => {
+    // The framed live page says when its session has ended (web
+    // src/live-public/ended.js); without this the picture froze on its last
+    // frame, or showed the VM's empty desktop, after the agent stopped it.
+    const frame = $("stage").querySelector("iframe");
+    if (frame && ev.source === frame.contentWindow) {
+      if (ev.origin === ORIGIN && ev.data && ev.data.type === "testingbot:live-ended") ended();
+      return;
+    }
     if (ev.source !== window.parent) return;
     const m = ev.data;
     if (!m || m.jsonrpc !== "2.0") return;
