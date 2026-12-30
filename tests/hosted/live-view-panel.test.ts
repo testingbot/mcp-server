@@ -294,4 +294,12 @@ describe("the panel HTML", () => {
     expect(PANEL_HTML).toContain("frameDomains");
     expect(PANEL_HTML).toContain("This chat can't show the live picture of the session.");
   });
+
+  it("says the session ended when its framed live page reports it, from testingbot.com only", () => {
+    // web src/live-public/ended.js posts this once the test is no longer running.
+    expect(PANEL_HTML).toContain('"testingbot:live-ended"');
+    expect(PANEL_HTML).toContain("ev.source === frame.contentWindow");
+    expect(PANEL_HTML).toContain("ev.origin === ORIGIN");
+    expect(PANEL_HTML).toContain("This session has ended.");
+  });
 });
